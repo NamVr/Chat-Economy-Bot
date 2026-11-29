@@ -12,6 +12,7 @@ const { Logger } = require('leekslazylogger');
 const log = new Logger({ keepSilent: true });
 
 const manager = require('../../../functions/database');
+const { getPityShopDB } = require('../../../functions/database/pityShop');
 
 /**
  * @type {import("../../../typings").AutocompleteInteraction}
@@ -20,11 +21,28 @@ module.exports = {
 	name: 'buy',
 
 	async execute(interaction) {
+		const subcommand = interaction.options.getSubcommand(false);
+		const focusedValue = interaction.options.getFocused().toLowerCase();
+
+		if (subcommand === 'pity') {
+			const pityShopDB = getPityShopDB();
+			const filtered = pityShopDB
+				.filter((item) =>
+					item.name.toLowerCase().includes(focusedValue),
+				)
+				.slice(0, 25);
+
+			await interaction.respond(
+				filtered.map((item) => ({
+					name: `${item.name} (${item.price} pity points)`,
+					value: item.name,
+				})),
+			);
+
+			return;
+		}
+
 		const shopDB = manager.getShopDB();
-
-		// Preparation for the autocomplete request.
-
-		const focusedValue = interaction.options.getFocused();
 
 		// Extract choices automatically from the database file.
 
@@ -32,10 +50,12 @@ module.exports = {
 
 		// Filter choices according to user input.
 
-		const filtered = choices.filter((choice) =>
-			// @ts-ignore
-			choice.startsWith(focusedValue),
-		);
+		const filtered = choices
+			.filter((choice) =>
+				// @ts-ignore
+				choice.toLowerCase().includes(focusedValue),
+			)
+			.slice(0, 25);
 
 		// Respond the request here.
 		await interaction.respond(

@@ -13,11 +13,12 @@ const log = new Logger({ keepSilent: true });
 
 // Deconstructed the constants we need in this file.
 
-const { EmbedBuilder } = require('discord.js');
+const { EmbedBuilder, ChannelType } = require('discord.js');
 const { SlashCommandBuilder } = require('discord.js');
 
 const manager = require('../../../functions/database');
 const { LogTypes } = require('../../../functions/constants');
+const { purchasePityItem } = require('../../../functions/database/pityShop');
 
 /**
  * @type {import('../../../typings').SlashInteractionCommand}
@@ -27,22 +28,119 @@ module.exports = {
 	data: new SlashCommandBuilder()
 		.setName('buy')
 		.setDescription('Purchase something from the shop.')
-		.addStringOption((option) =>
-			option
-				.setName('item')
+		.addSubcommand((subcommand) =>
+			subcommand
+				.setName('economy')
+				.setDescription('Purchase an item from the economy shop.')
+				.addStringOption((option) =>
+					option
+						.setName('item')
+						.setDescription(
+							'Select your desired item you want to purchase.',
+						)
+						.setRequired(true)
+						.setAutocomplete(true),
+				),
+		)
+		.addSubcommand((subcommand) =>
+			subcommand
+				.setName('pity')
 				.setDescription(
-					'Select your desired item you want to purchase.',
+					'Purchase an item from the Pity Shop using pity points.',
 				)
-				.setRequired(true)
-				.setAutocomplete(true),
+				.addStringOption((option) =>
+					option
+						.setName('item')
+						.setDescription(
+							'Select the Pity Shop item you want to purchase.',
+						)
+						.setRequired(true)
+						.setAutocomplete(true),
+				),
 		),
 	cooldown: 5,
 
 	async execute(interaction) {
+		const subcommand = interaction.options.getSubcommand();
+
 		/**
 		 * @description The "item" argument
 		 */
 		const item_name = interaction.options.getString('item', true);
+
+		if (subcommand === 'pity') {
+			const result = purchasePityItem(interaction.user.id, item_name);
+
+			if (!result.ok) {
+				if (result.reason === 'not_found') {
+					await interaction.reply({
+						content:
+							'This Pity Shop item does not exist. Use `/shop pity` to view available items!',
+						ephemeral: true,
+					});
+					return;
+				}
+
+				if (result.reason === 'insufficient_pity') {
+					await interaction.reply({
+						content: `You have insufficient pity points to purchase **${result.item.name}**.\nYou have **${result.available}** pity points, which is **${result.shortBy}** short of **${result.item.price}** pity points!`,
+						ephemeral: true,
+					});
+					return;
+				}
+			}
+
+			try {
+				const config = manager.getConfigFile();
+				if (config.internal.log_channel_id && interaction.guild) {
+					const logChannel = interaction.guild.channels.cache.get(
+						config.internal.log_channel_id,
+					);
+					if (
+						logChannel &&
+						logChannel.type === ChannelType.GuildText
+					) {
+						const logEmbed = new EmbedBuilder()
+							.setAuthor({
+								name: interaction.user.username,
+								iconURL: interaction.user.displayAvatarURL(),
+							})
+							.setTitle('Pity Shop Purchase')
+							.setDescription(
+								`<@${interaction.user.id}> purchased **${result.item.name}** for **${result.item.price} pity points**.`,
+							)
+							.addFields({
+								name: 'Pity Balance',
+								value: `${result.previousPity} → **${result.remainingPity}** pity points`,
+							})
+							.setColor('Gold')
+							.setTimestamp();
+
+						await logChannel.send({ embeds: [logEmbed] });
+					}
+				}
+			} catch {
+				// Ignore log channel errors so user purchase confirmation still sends cleanly.
+			}
+
+			const embed = new EmbedBuilder()
+				.setTitle('Pity Shop — Successful Purchase!')
+				.setDescription(
+					`You have successfully purchased **${result.item.name}** for **${result.item.price} pity points**!`,
+				)
+				.addFields({
+					name: 'Transaction Details:',
+					value: `Old Pity Points: **${result.previousPity}**\nNew Pity Points: **${result.remainingPity}**\nOwned (${result.item.name}): **${result.quantityOwned}**`,
+				})
+				.setColor('Green')
+				.setTimestamp();
+
+			await interaction.reply({
+				embeds: [embed],
+			});
+
+			return;
+		}
 
 		const shopDB = manager.getShopDB();
 		const userDB = manager.getUserDB();

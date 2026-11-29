@@ -767,6 +767,7 @@ export interface EventUserStats {
 	best_loss_streak: number;
 	last_event_id: string | null;
 	last_event_at: number | null;
+	items?: Record<string, number>;
 }
 
 /**

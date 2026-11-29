@@ -85,6 +85,7 @@ function getOrCreateEventUser(db, userId) {
 			best_loss_streak: 0,
 			last_event_id: null,
 			last_event_at: null,
+			items: {},
 		};
 	}
 
