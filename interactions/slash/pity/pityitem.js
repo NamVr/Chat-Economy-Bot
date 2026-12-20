@@ -102,12 +102,38 @@ module.exports = {
 		const subCommand = options.getSubcommand();
 		const shopDB = getPityShopDB();
 
+		const FORBIDDEN_KEYS = new Set([
+			'__proto__',
+			'constructor',
+			'prototype',
+		]);
+
 		const values = {};
 
 		if (subCommand === 'add' || subCommand === 'update') {
 			values.name = options.getString('name', true).trim();
 			values.price = options.getInteger('price', true);
 			values.description = options.getString('description', true).trim();
+
+			if (
+				!values.name ||
+				values.name.length > 100 ||
+				FORBIDDEN_KEYS.has(values.name)
+			) {
+				return await interaction.reply({
+					ephemeral: true,
+					content:
+						'ERROR: Item name must be 1–100 characters and cannot use a reserved name.',
+				});
+			}
+
+			if (!values.description || values.description.length > 1024) {
+				return await interaction.reply({
+					ephemeral: true,
+					content:
+						'ERROR: Item description must be 1–1024 characters.',
+				});
+			}
 
 			const existingItem = shopDB.find(
 				(item) =>

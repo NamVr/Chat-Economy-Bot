@@ -12,30 +12,57 @@
  * @property {string | number} oldValue
  */
 
-function internalCompare(oldObj = {}, newObj = {}, id, type, internalChanges = []) {
-	for (const property in newObj) {
-		if (typeof newObj[property] === 'object' && newObj[property] !== null) {
-			internalCompare(oldObj?.[property] || {}, newObj[property], id, type, internalChanges);
-		} else {
-			if (oldObj?.[property] !== newObj[property]) {
-				if (type === 'user') {
-					internalChanges.push({
-						property: property,
-						type: type,
-						userId: id,
-						name: property,
-						newValue: newObj[property],
-						oldValue: oldObj?.[property],
-					});
-				} else {
-					internalChanges.push({
-						property: property,
-						type: type,
-						name: id,
-						newValue: newObj[property],
-						oldValue: oldObj?.[property],
-					});
-				}
+function internalCompare(
+	oldObj = {},
+	newObj = {},
+	id,
+	type,
+	internalChanges = [],
+) {
+	const keys = new Set([
+		...Object.keys(oldObj || {}),
+		...Object.keys(newObj || {}),
+	]);
+
+	for (const property of keys) {
+		const oldVal =
+			oldObj && Object.prototype.hasOwnProperty.call(oldObj, property)
+				? oldObj[property]
+				: undefined;
+		const newVal =
+			newObj && Object.prototype.hasOwnProperty.call(newObj, property)
+				? newObj[property]
+				: undefined;
+
+		if (
+			(typeof newVal === 'object' && newVal !== null) ||
+			(typeof oldVal === 'object' && oldVal !== null)
+		) {
+			internalCompare(
+				typeof oldVal === 'object' && oldVal !== null ? oldVal : {},
+				typeof newVal === 'object' && newVal !== null ? newVal : {},
+				id,
+				type,
+				internalChanges,
+			);
+		} else if (oldVal !== newVal) {
+			if (type === 'user') {
+				internalChanges.push({
+					property: property,
+					type: type,
+					userId: id,
+					name: property,
+					newValue: newVal,
+					oldValue: oldVal,
+				});
+			} else {
+				internalChanges.push({
+					property: property,
+					type: type,
+					name: id,
+					newValue: newVal,
+					oldValue: oldVal,
+				});
 			}
 		}
 	}
@@ -49,24 +76,36 @@ function internalCompare(oldObj = {}, newObj = {}, id, type, internalChanges = [
 
 function objectComparer(oldObj, newObj, type) {
 	const changes = [];
+	const oldArr = Array.isArray(oldObj) ? oldObj : [];
+	const newArr = Array.isArray(newObj) ? newObj : [];
 
-	for (let key = 0; key < newObj.length; key++) {
-		if (typeof newObj[key] === 'object' && newObj[key] !== null) {
-			const internalType =
-				type === 'user' ? newObj[key].user_id : newObj[key].name;
+	const idKey = type === 'user' ? 'user_id' : 'name';
+	const oldMap = new Map();
+	for (const item of oldArr) {
+		if (item && typeof item === 'object' && item[idKey] !== undefined) {
+			oldMap.set(item[idKey], item);
+		}
+	}
 
-			const internalChanges = internalCompare(
-				oldObj[key] || {},
-				newObj[key],
-				internalType,
-				type,
-			);
-
-			if (internalChanges === null) {
-				continue;
+	const seenIds = new Set();
+	for (const item of newArr) {
+		if (typeof item === 'object' && item !== null) {
+			const id = item[idKey];
+			seenIds.add(id);
+			const prev = oldMap.get(id) || {};
+			const internalChanges = internalCompare(prev, item, id, type);
+			if (internalChanges !== null) {
+				changes.push(...internalChanges);
 			}
+		}
+	}
 
-			changes.push(...internalChanges);
+	for (const [id, oldItem] of oldMap.entries()) {
+		if (!seenIds.has(id)) {
+			const internalChanges = internalCompare(oldItem, {}, id, type);
+			if (internalChanges !== null) {
+				changes.push(...internalChanges);
+			}
 		}
 	}
 

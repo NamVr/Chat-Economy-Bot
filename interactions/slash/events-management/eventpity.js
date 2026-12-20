@@ -6,7 +6,7 @@
  */
 
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const config = require('../../../config.json');
+const manager = require('../../../functions/database');
 const {
 	getEventsDB,
 	adjustUserPity,
@@ -133,7 +133,7 @@ module.exports = {
 
 			const embed = new EmbedBuilder()
 				.setTitle(
-					`${interaction.guild.name} — Event Leaderboard (${SORT_LABELS[sortBy]})`,
+					`${interaction.guild?.name || 'Server'} — Event Leaderboard (${SORT_LABELS[sortBy]})`,
 				)
 				.setDescription(description)
 				.setColor('Gold')
@@ -146,6 +146,7 @@ module.exports = {
 		}
 
 		if (subcommand === 'manage') {
+			const config = manager.getConfigFile();
 			if (config.internal.owner_id !== interaction.user.id) {
 				return await interaction.reply({
 					content: '-# Access Denied',

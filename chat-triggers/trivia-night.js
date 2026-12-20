@@ -30,22 +30,39 @@ module.exports = {
 			manager.getConfigFile().apis.opentdb,
 		);
 
+		if (
+			!response ||
+			response.response_code !== 0 ||
+			!Array.isArray(response.results) ||
+			response.results.length === 0
+		) {
+			throw new Error('OpenTDB returned an empty or invalid response.');
+		}
+
 		// Decode base64 strings into utf-8 encoding.
 
 		let data = response.results[0];
 
-		for (const prop in data) {
-			if (prop == 'incorrect_answers') {
+		for (const prop of Object.keys(data)) {
+			if (
+				prop == 'incorrect_answers' &&
+				Array.isArray(data.incorrect_answers)
+			) {
 				for (const [index, value] of data.incorrect_answers.entries()) {
 					data.incorrect_answers[index] = Buffer.from(
-						value,
+						String(value),
 						'base64',
-					).toString();
+					).toString('utf-8');
 				}
-			} else {
-				data[prop] = Buffer.from(data[prop], 'base64').toString();
+			} else if (typeof data[prop] === 'string') {
+				data[prop] = Buffer.from(data[prop], 'base64').toString(
+					'utf-8',
+				);
 			}
 		}
+
+		const truncateLabel = (str) =>
+			str.length > 80 ? `${str.slice(0, 77)}...` : str || 'Option';
 
 		// Send your question to the chat.
 
@@ -55,15 +72,15 @@ module.exports = {
 			.setDescription(`**${data.question}**`)
 			.addFields(
 				{
-					name: 'Difficultly',
+					name: 'Difficulty',
 					value:
-						data.difficulty[0].toUpperCase() +
-						data.difficulty.slice(1),
+						(data.difficulty?.[0]?.toUpperCase() || '') +
+						(data.difficulty?.slice(1) || 'Unknown'),
 					inline: true,
 				},
 				{
 					name: 'Category',
-					value: data.category,
+					value: data.category || 'General',
 					inline: true,
 				},
 			)
@@ -71,44 +88,39 @@ module.exports = {
 				text: 'You have 10 seconds to answer!',
 			});
 
-		// Create button options.
+		// Build choices and shuffle BEFORE assigning opaque customIds so the correct answer is never exposed client-side.
+
+		const rawChoices = [
+			...data.incorrect_answers.map((label) => ({
+				label: truncateLabel(label),
+				isCorrect: false,
+			})),
+			{
+				label: truncateLabel(data.correct_answer),
+				isCorrect: true,
+			},
+		];
+
+		const shuffledChoices = arrayShuffler(rawChoices);
+		let correctCustomId = '';
 
 		/**
 		 * @type {Discord.ActionRowBuilder<Discord.ButtonBuilder>}
 		 */
 		const optionsRow = new Discord.ActionRowBuilder();
-		const options = [];
 
-		// Add incorect options.
-
-		for (const [index, value] of data.incorrect_answers.entries()) {
-			options.push(
+		for (const [index, choice] of shuffledChoices.entries()) {
+			const customId = `trivia_opt_${index}`;
+			if (choice.isCorrect) {
+				correctCustomId = customId;
+			}
+			optionsRow.addComponents(
 				new Discord.ButtonBuilder()
-					.setCustomId(`trivia_incorrect_${index}`)
+					.setCustomId(customId)
 					.setStyle(Discord.ButtonStyle.Primary)
-					.setLabel(value),
+					.setLabel(choice.label),
 			);
 		}
-
-		// Add the correct option.
-
-		options.push(
-			new Discord.ButtonBuilder()
-				.setCustomId(`trivia_correct_answer`)
-				.setStyle(Discord.ButtonStyle.Primary)
-				.setLabel(data.correct_answer),
-		);
-
-		/**
-		 * Shuffled Options Array
-		 * @type {Discord.ButtonBuilder[]}
-		 */
-
-		const shuffledOptions = arrayShuffler(options);
-
-		// Add all the options as buttons in the ActionRow.
-
-		optionsRow.addComponents(shuffledOptions);
 
 		// Send the trivia message.
 
@@ -121,139 +133,143 @@ module.exports = {
 
 		const collector = msg.createMessageComponentCollector({
 			componentType: Discord.ComponentType.Button,
+			filter: (i) => !i.user.bot,
 			time: 10000,
 		});
 
 		/**
 		 * List of disabled users (who have answered incorrectly first time).
-		 * @type {string[]}
+		 * @type {Set<string>}
 		 */
 
-		const disabledUsers = [];
+		const disabledUsers = new Set();
+		let winner = null;
 
-		// Whenever a user presses a button, verify answer.
+		// Whenever a user presses a button, verify answer server-side.
 
-		collector.on('collect', (i) => {
-			if (disabledUsers.includes(i.user.id)) {
-				// If the user has already answered incorrectly before.
+		collector.on('collect', async (i) => {
+			try {
+				if (winner) {
+					await i.deferUpdate().catch(() => null);
+					return;
+				}
 
-				i.reply({
-					ephemeral: true,
-					content: 'You have already answered incorrectly!',
-				});
-			} else if (i.customId == 'trivia_correct_answer') {
-				// The answer is correct, stop the collector.
-
-				i.deferUpdate();
-				collector.stop();
-			} else {
-				// Incorrect first time answer, they are added into blacklist.
-
-				disabledUsers.push(i.user.id);
-				i.reply({
-					ephemeral: true,
-					content: 'Aww! Incorrect answer!',
-				});
+				if (disabledUsers.has(i.user.id)) {
+					await i.reply({
+						ephemeral: true,
+						content: 'You have already answered incorrectly!',
+					});
+				} else if (i.customId === correctCustomId) {
+					winner = i.user;
+					await i.deferUpdate();
+					collector.stop('answered');
+				} else {
+					disabledUsers.add(i.user.id);
+					await i.reply({
+						ephemeral: true,
+						content: 'Aww! Incorrect answer!',
+					});
+				}
+			} catch {
+				// Ignore transient interaction errors
 			}
 		});
 
 		// Create a new optionsRow with all buttons disabled & highlighted.
 
-		optionsRow.setComponents();
+		const finishedRow = new Discord.ActionRowBuilder();
 
-		for (const [index, value] of shuffledOptions.entries()) {
-			// @ts-ignore
-			if (value.data.custom_id.startsWith('trivia_incorrect')) {
-				optionsRow.addComponents(
-					new Discord.ButtonBuilder()
-						.setCustomId(`trivia_incorrect_${index}`)
-						.setStyle(Discord.ButtonStyle.Danger)
-						.setLabel(value.data.label)
-						.setDisabled(true),
-				);
-			} else {
-				optionsRow.addComponents(
-					new Discord.ButtonBuilder()
-						.setCustomId(`trivia_correct_answer`)
-						.setStyle(Discord.ButtonStyle.Success)
-						.setLabel(value.data.label)
-						.setDisabled(true),
-				);
-			}
+		for (const [index, choice] of shuffledChoices.entries()) {
+			finishedRow.addComponents(
+				new Discord.ButtonBuilder()
+					.setCustomId(`trivia_opt_${index}`)
+					.setStyle(
+						choice.isCorrect
+							? Discord.ButtonStyle.Success
+							: Discord.ButtonStyle.Danger,
+					)
+					.setLabel(choice.label)
+					.setDisabled(true),
+			);
 		}
 
 		// Execute the rest of the code when the collector has been stopped.
 
-		collector.on('end', async (m) => {
-			// If no one answered the question :(
+		collector.on('end', async () => {
+			try {
+				// If no one answered the question :(
 
-			if (!m.last() || disabledUsers.includes(m.last().user.id)) {
-				msg.edit({
-					embeds: [
-						embed.setDescription(
-							`${embed.data.description}\n\n> **Nobody answered correctly in time!** The answer was \`${data.correct_answer}\`!`,
-						),
-					],
-					components: [optionsRow],
+				if (!winner) {
+					await msg
+						.edit({
+							embeds: [
+								embed.setDescription(
+									`${embed.data.description}\n\n> **Nobody answered correctly in time!** The answer was \`${data.correct_answer}\`!`,
+								),
+							],
+							components: [finishedRow],
+						})
+						.catch(() => null);
+
+					return;
+				}
+
+				// Edit the embed after the event ends.
+
+				await msg
+					.edit({
+						embeds: [
+							embed.setDescription(
+								`${embed.data.description}\n\n> **${winner} was the first to answer!** The answer was \`${data.correct_answer}\`!`,
+							),
+						],
+						components: [finishedRow],
+					})
+					.catch(() => null);
+
+				// Fetch user database and config file.
+
+				const userDB = manager.getUserDB();
+				const config = manager.getConfigFile();
+
+				// Find the winner user in the database.
+
+				let user = userDB.find((f) => f.user_id == winner.id);
+
+				// If user is not in database.
+
+				if (!user) {
+					user = new DatabaseUser(winner.id);
+					userDB.push(user);
+				}
+
+				// Get random coins for the winner.
+
+				const coins = random(
+					config.settings.win_min,
+					config.settings.win_max,
+				);
+
+				// Add coins & win count to the winner's balance & database.
+
+				user.balance += coins;
+				user.won_times = (user.won_times || 0) + 1;
+
+				await manager.putUserDB(userDB, {
+					type: LogTypes.ChatGameTriviaNight,
+					initiator: winner,
 				});
 
-				return;
+				// Send output of winning.
+
+				await message.channel
+					.send({
+						embeds: [ChatWin(winner, this.name, coins)],
+					})
+					.catch(() => null);
+			} catch {
+				// Ignore transient errors during game wrap-up
 			}
-
-			// Edit the embed after the event ends.
-
-			msg.edit({
-				embeds: [
-					embed.setDescription(
-						`${embed.data.description}\n\n> **${
-							m.last().user
-						} was the first to answer!** The answer was \`${
-							data.correct_answer
-						}\`!`,
-					),
-				],
-				components: [optionsRow],
-			});
-
-			// Fetch user database and config file.
-
-			const userDB = manager.getUserDB();
-			const config = manager.getConfigFile();
-
-			// Find the winner user in the database.
-
-			let user = userDB.find((f) => f.user_id == m.last().user.id);
-
-			// If user is not in database.
-
-			if (!user) user = new DatabaseUser(m.last().user.id);
-
-			// Get random coins for the winner.
-
-			const coins = random(
-				config.settings.win_min,
-				config.settings.win_max,
-			);
-
-			// Add coins to the winner's balance & database.
-
-			user.balance += coins;
-			userDB.indexOf(user) != -1
-				? (userDB[userDB.indexOf(user)] = user)
-				: userDB.push(user);
-
-			await manager.putUserDB(userDB, {
-				type: LogTypes.ChatGameTriviaNight,
-				initiator: message.author,
-			});
-
-			// Send output of winning.
-
-			message.channel.send({
-				embeds: [ChatWin(m.last().user, this.name, coins)],
-			});
-
-			return;
 		});
 	},
 };

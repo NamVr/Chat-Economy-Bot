@@ -14,6 +14,7 @@ const { SlashCommandBuilder } = require('discord.js');
 const delay = require('../../../functions/delay');
 const random = require('../../../functions/get/random-number');
 const manager = require('../../../functions/database');
+const { DatabaseUser } = require('../../../functions/database/create');
 const { LogTypes } = require('../../../functions/constants');
 
 /**
@@ -24,10 +25,11 @@ module.exports = {
 	data: new SlashCommandBuilder()
 		.setName('slots')
 		.setDescription('Play a game of slots for currency!')
-		.addNumberOption((option) =>
+		.addIntegerOption((option) =>
 			option
 				.setName('amount')
 				.setDescription('The amount you want to bet.')
+				.setMinValue(1)
 				.setRequired(true),
 		),
 	cooldown: 10,
@@ -35,6 +37,12 @@ module.exports = {
 	async execute(interaction) {
 		// Get the currency settings from the database.
 		const currency = manager.getConfigFile().settings.currency;
+
+		// Our constants for the random number in the getNumber function.
+
+		const arrayRandom = random(0, 3);
+		const randomRangeL = [-3, -2, -1, 0];
+		const randomRangeH = [0, 1, 2, 3];
 
 		/**
 		 * Gets a random number in the range of 0-3 of the previous number.
@@ -44,37 +52,52 @@ module.exports = {
 		function getNumber(number) {
 			let num;
 			if (number > 3) {
-				num = num1 + randomRangeL[arrayRandom];
-			} else if (number <= 3) {
-				num = num1 + randomRangeH[arrayRandom];
+				num = number + randomRangeL[arrayRandom];
+			} else {
+				num = number + randomRangeH[arrayRandom];
 			}
-			return num;
+			return Math.min(7, Math.max(1, num));
 		}
-
-		// Our constants for the random number in the getNumber function.
-
-		const arrayRandom = random(0, 3);
-		const randomRangeL = [-3, -2, -1, 0];
-		const randomRangeH = [0, 1, 2, 3];
 
 		// Get the amount of currency the user wants to bet and the user.
 
-		const amount = interaction.options.getNumber('amount');
+		const amount = interaction.options.getInteger('amount', true);
 		const gambler = interaction.user;
+
+		if (!Number.isSafeInteger(amount) || amount <= 0) {
+			await interaction.reply({
+				content: 'Bet amount must be a positive whole number!',
+				ephemeral: true,
+			});
+			return;
+		}
 
 		const userDB = manager.getUserDB();
 
 		// Check if the user exists in the database.
-		const user = userDB.find((f) => f.user_id == gambler.id);
+		let user = userDB.find((f) => f.user_id == gambler.id);
+		if (!user) {
+			user = new DatabaseUser(gambler.id);
+			userDB.push(user);
+		}
 
 		// Check if the user has enough currency to bet.
 
 		if (amount > user.balance) {
 			await interaction.reply({
 				content: "You don't have enough currency!",
+				ephemeral: true,
 			});
 			return;
 		}
+
+		// Deduct the wager upfront atomically BEFORE spinning to prevent TOCTOU double-spend races.
+		user.balance -= amount;
+		await manager.putUserDB(userDB, {
+			type: LogTypes.EconomyCommandSlots,
+			initiator: interaction.user,
+			comments: `Placed a slots wager of ${amount}.`,
+		});
 
 		// Get the random numbers for the slots & start the game.
 
@@ -119,70 +142,75 @@ module.exports = {
 					break;
 			}
 
-			// Edit Interaaction with a new slot.
+			// Edit Interaction with a new slot.
 
 			await interaction.editReply({ content: currentState });
 		}
 
+		// Re-fetch fresh userDB right before awarding payout so concurrent updates during spin are never overwritten.
+		const latestUserDB = manager.getUserDB();
+		let latestUser = latestUserDB.find((f) => f.user_id == gambler.id);
+		if (!latestUser) {
+			latestUser = new DatabaseUser(gambler.id);
+			latestUserDB.push(latestUser);
+		}
+
 		// Check if the user won or lost & create embed.
+		// Note: wager was already deducted upfront, so winning returns stake + net prize (total credit = amount + netWin).
 
 		let embed = new EmbedBuilder().setTitle('You won!').setColor('Green');
+		let totalCredit = 0;
 
 		if (num1 == num2 && num2 == num3) {
 			// User Won Mega-Prize!
 
 			if (num1 == 7) {
-				// User Won Jackpot!
+				// User Won Jackpot! (net +10x, so return stake + 10x)
+				const netWin = amount * 10;
+				totalCredit = amount + netWin;
+				latestUser.balance += totalCredit;
 
 				embed.setDescription(
-					`**You got the **jackpot**! You won \`${amount * 10}\` ${
+					`**You got the **jackpot**! You won \`${netWin}\` ${
 						currency.name
 					} ${
 						currency.emoji
 					}!**\nYour slots rolled: \`${currentState}\``,
 				);
 				embed.setFooter({
-					text: `You now have ${(user.balance += amount * 10)} ${
-						currency.name
-					}`,
+					text: `You now have ${latestUser.balance} ${currency.name}`,
 				});
-
-				await interaction.editReply({ embeds: [embed] });
-			} else if (num1 != 7) {
-				// User Won Semi-Jackpot!
+			} else {
+				// User Won Semi-Jackpot! (net +5x, so return stake + 5x)
+				const netWin = amount * 5;
+				totalCredit = amount + netWin;
+				latestUser.balance += totalCredit;
 
 				embed.setDescription(
-					`**You won \`${amount * 5}\` ${currency.name} ${
+					`**You won \`${netWin}\` ${currency.name} ${
 						currency.emoji
 					}!**\nYour slots rolled: \`${currentState}\``,
 				);
 				embed.setFooter({
-					text: `You now have ${(user.balance += amount * 5)} ${
-						currency.name
-					}`,
+					text: `You now have ${latestUser.balance} ${currency.name}`,
 				});
-
-				await interaction.editReply({ embeds: [embed] });
 			}
-		}
-
-		if (num1 == num2 || num2 == num3 || num1 == num3) {
-			// User Won Mini-Prize!
+		} else if (num1 == num2 || num2 == num3 || num1 == num3) {
+			// User Won Mini-Prize! (net +2x, so return stake + 2x)
+			const netWin = amount * 2;
+			totalCredit = amount + netWin;
+			latestUser.balance += totalCredit;
 
 			embed.setDescription(
-				`**You won \`${amount * 2}\` ${currency.name} ${
+				`**You won \`${netWin}\` ${currency.name} ${
 					currency.emoji
 				}!**\nYour slots rolled: \`${currentState}\``,
 			);
 			embed.setFooter({
-				text: `You now have ${(user.balance += amount * 2)} ${
-					currency.name
-				}`,
+				text: `You now have ${latestUser.balance} ${currency.name}`,
 			});
-
-			await interaction.editReply({ embeds: [embed] });
 		} else {
-			// User Lost :(
+			// User Lost :( (stake already deducted upfront)
 
 			embed.setTitle('You lost!');
 			embed.setColor('Red');
@@ -190,23 +218,19 @@ module.exports = {
 				`**You lost \`${amount}\` ${currency.name} ${currency.emoji}!**\nYour slots rolled: \`${currentState}\``,
 			);
 			embed.setFooter({
-				text: `You now have ${(user.balance -= amount)} ${
-					currency.name
-				}`,
+				text: `You now have ${latestUser.balance} ${currency.name}`,
 			});
-
-			interaction.editReply({ embeds: [embed] });
 		}
 
-		// Update the user in the user database.
+		if (totalCredit > 0) {
+			await manager.putUserDB(latestUserDB, {
+				type: LogTypes.EconomyCommandSlots,
+				initiator: interaction.user,
+				comments: `Slots payout credited (${totalCredit}).`,
+			});
+		}
 
-		userDB.indexOf(user) != -1
-			? (userDB[userDB.indexOf(user)] = user)
-			: userDB.push(user);
-		await manager.putUserDB(userDB, {
-			type: LogTypes.EconomyCommandSlots,
-			initiator: interaction.user,
-		});
+		await interaction.editReply({ embeds: [embed] });
 
 		// The job is done!
 

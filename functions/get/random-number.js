@@ -6,24 +6,17 @@
  */
 
 /**
- * Generates a random number between a given range (Default 0-100).
+ * Generates an inclusive random integer between a given range (Default 0-100).
+ * @param {number} [min=0]
+ * @param {number} [max=100]
  * @returns {Number} The random number.
  */
 function randomNumber(min = 0, max = 100) {
-	// Find difference between the maximum/minimum values.
-	const difference = max - min;
+	const low = Math.ceil(Math.min(min, max));
+	const high = Math.floor(Math.max(min, max));
+	const difference = high - low + 1;
 
-	// Generate a random number.
-	let rand = Math.random();
-
-	// Multiply with difference.
-	rand = Math.floor(rand * difference);
-
-	// Add minimum value.
-	rand = rand + min;
-
-	// Return the number.
-	return rand;
+	return Math.floor(Math.random() * difference) + low;
 }
 
 module.exports = randomNumber;

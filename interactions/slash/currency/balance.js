@@ -63,7 +63,12 @@ module.exports = {
 		// Fetch user's pity points from the events database.
 
 		const eventsDB = getEventsDB();
-		const pityPoints = eventsDB.users[user.id]?.pity_points || 0;
+		const pityPoints = Object.prototype.hasOwnProperty.call(
+			eventsDB.users,
+			user.id,
+		)
+			? eventsDB.users[user.id]?.pity_points || 0
+			: 0;
 
 		// Make a stylish embed result!
 

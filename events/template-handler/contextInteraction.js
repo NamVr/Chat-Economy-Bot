@@ -38,6 +38,7 @@ module.exports = {
 			const command = client.contextCommands.get(
 				'USER ' + interaction.commandName,
 			);
+			if (!command) return;
 
 			// A try to execute the interaction.
 
@@ -46,19 +47,25 @@ module.exports = {
 				return;
 			} catch (err) {
 				log.error(err);
-				await interaction.reply({
+				const errorPayload = {
 					content:
 						'There was an issue while executing that context command!',
 					ephemeral: true,
-				});
+				};
+				if (interaction.replied || interaction.deferred) {
+					await interaction.followUp(errorPayload).catch(() => null);
+				} else {
+					await interaction.reply(errorPayload).catch(() => null);
+				}
 				return;
 			}
 		}
-		// Checks if the interaction target was a user
+		// Checks if the interaction target was a message
 		else if (interaction.isMessageContextMenuCommand()) {
 			const command = client.contextCommands.get(
 				'MESSAGE ' + interaction.commandName,
 			);
+			if (!command) return;
 
 			// A try to execute the interaction.
 
@@ -67,11 +74,16 @@ module.exports = {
 				return;
 			} catch (err) {
 				log.error(err);
-				await interaction.reply({
+				const errorPayload = {
 					content:
 						'There was an issue while executing that context command!',
 					ephemeral: true,
-				});
+				};
+				if (interaction.replied || interaction.deferred) {
+					await interaction.followUp(errorPayload).catch(() => null);
+				} else {
+					await interaction.reply(errorPayload).catch(() => null);
+				}
 				return;
 			}
 		}

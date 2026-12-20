@@ -13,7 +13,7 @@ const {
 	ButtonStyle,
 	UserSelectMenuBuilder,
 } = require('discord.js');
-const config = require('../../../config.json');
+const manager = require('../../../functions/database');
 const {
 	recordEvent,
 	formatUserList,
@@ -132,9 +132,11 @@ module.exports = {
 				)
 				.setRequired(false),
 		),
+	ownerOnly: true,
 	cooldown: 0,
 
 	async execute(interaction) {
+		const config = manager.getConfigFile();
 		if (config.internal.owner_id !== interaction.user.id) {
 			return await interaction.reply({
 				content: '-# Access Denied',
@@ -142,7 +144,14 @@ module.exports = {
 			});
 		}
 
-		const name = interaction.options.getString('name', true).trim();
+		if (!interaction.guild) {
+			return await interaction.reply({
+				content: '-# This command can only be used inside a server.',
+				ephemeral: true,
+			});
+		}
+
+		const name = interaction.options.getString('name', true).trim().slice(0, 200);
 		/** @type {import('discord.js').Role} */
 		const role = interaction.options.getRole('role', true);
 		const quickWinner = interaction.options.getUser('winner');
@@ -292,74 +301,80 @@ module.exports = {
 		let finished = false;
 
 		collector.on('collect', async (componentInteraction) => {
-			if (componentInteraction.customId === 'event_log_winners') {
-				selectedWinnerIds = componentInteraction.users
-					.filter((u) => !u.bot)
-					.map((u) => u.id);
+			try {
+				if (componentInteraction.customId === 'event_log_winners') {
+					selectedWinnerIds = componentInteraction.users
+						.filter((u) => !u.bot)
+						.map((u) => u.id);
 
-				return await componentInteraction.update({
-					embeds: [buildPreviewEmbed()],
-					components: [selectRow, buttonRow],
-				});
-			}
-
-			if (componentInteraction.customId === 'event_log_cancel') {
-				finished = true;
-				collector.stop('cancelled');
-				return await componentInteraction.update({
-					content: '-# Event logging cancelled. Nothing was saved.',
-					embeds: [],
-					components: [],
-				});
-			}
-
-			if (componentInteraction.customId === 'event_log_confirm') {
-				const liveParticipants = getRoleParticipantIds();
-				const combinedCount = new Set([
-					...liveParticipants,
-					...selectedWinnerIds,
-				]).size;
-
-				if (combinedCount === 0) {
-					return await componentInteraction.reply({
-						content:
-							'-# Cannot log an event with 0 participants. Make sure members have the participant role or select at least one winner.',
-						ephemeral: true,
+					return await componentInteraction.update({
+						embeds: [buildPreviewEmbed()],
+						components: [selectRow, buttonRow],
 					});
 				}
 
-				finished = true;
-				collector.stop('confirmed');
-
-				const { event } = recordEvent({
-					name,
-					hostId: interaction.user.id,
-					roleId: role.id,
-					participantIds: liveParticipants,
-					winnerIds: selectedWinnerIds,
-					pityPerLoss: pityPoints,
-					resetPityOnWin: resetWinnerPity,
-					notes,
-				});
-
-				await componentInteraction.update({
-					content: `-# ✅ Logged event **${event.name}** (\`${event.id}\`) with **${event.participants.length}** participant(s) and **${event.winners.length}** winner(s).`,
-					embeds: [],
-					components: [],
-				});
-
-				const summaryEmbed = buildLoggedEventEmbed(event);
-				if (interaction.channel) {
-					await interaction.channel
-						.send({ embeds: [summaryEmbed] })
-						.catch(async () => {
-							await interaction.followUp({
-								embeds: [summaryEmbed],
-							});
-						});
-				} else {
-					await interaction.followUp({ embeds: [summaryEmbed] });
+				if (componentInteraction.customId === 'event_log_cancel') {
+					finished = true;
+					collector.stop('cancelled');
+					return await componentInteraction.update({
+						content:
+							'-# Event logging cancelled. Nothing was saved.',
+						embeds: [],
+						components: [],
+					});
 				}
+
+				if (componentInteraction.customId === 'event_log_confirm') {
+					if (finished) return;
+					const liveParticipants = getRoleParticipantIds();
+					const combinedCount = new Set([
+						...liveParticipants,
+						...selectedWinnerIds,
+					]).size;
+
+					if (combinedCount === 0) {
+						return await componentInteraction.reply({
+							content:
+								'-# Cannot log an event with 0 participants. Make sure members have the participant role or select at least one winner.',
+							ephemeral: true,
+						});
+					}
+
+					finished = true;
+					collector.stop('confirmed');
+
+					const { event } = recordEvent({
+						name,
+						hostId: interaction.user.id,
+						roleId: role.id,
+						participantIds: liveParticipants,
+						winnerIds: selectedWinnerIds,
+						pityPerLoss: pityPoints,
+						resetPityOnWin: resetWinnerPity,
+						notes,
+					});
+
+					await componentInteraction.update({
+						content: `-# ✅ Logged event **${event.name}** (\`${event.id}\`) with **${event.participants.length}** participant(s) and **${event.winners.length}** winner(s).`,
+						embeds: [],
+						components: [],
+					});
+
+					const summaryEmbed = buildLoggedEventEmbed(event);
+					if (interaction.channel) {
+						await interaction.channel
+							.send({ embeds: [summaryEmbed] })
+							.catch(async () => {
+								await interaction.followUp({
+									embeds: [summaryEmbed],
+								});
+							});
+					} else {
+						await interaction.followUp({ embeds: [summaryEmbed] });
+					}
+				}
+			} catch {
+				// Ignore transient interaction errors
 			}
 		});
 

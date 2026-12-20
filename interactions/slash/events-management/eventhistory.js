@@ -104,9 +104,14 @@ module.exports = {
 			return `**\`${event.id}\`** • **${event.name}** (<t:${ts}:R>)\n> 👥 ${event.participants.length} participant(s) • 🏆 ${winnersText} • +${event.pity_awarded} pity`;
 		});
 
+		const description = lines.join('\n\n');
 		const embed = new EmbedBuilder()
-			.setTitle(`${interaction.guild.name} — Event History`)
-			.setDescription(lines.join('\n\n'))
+			.setTitle(`${interaction.guild?.name || 'Server'} — Event History`)
+			.setDescription(
+				description.length > 4096
+					? `${description.slice(0, 4093)}...`
+					: description,
+			)
 			.setColor('Blurple')
 			.setFooter({
 				text: `Showing latest ${recentEvents.length} of ${db.events.length} logged event(s) • Use /event_history event_id:<ID> for details`,

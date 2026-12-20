@@ -53,10 +53,11 @@ module.exports = {
 		/**
 		 * Create a filter for the collector.
 		 * @param {Discord.ButtonInteraction} i
-		 * @returns {boolean} true
+		 * @returns {boolean}
 		 */
 		const filter = (i) => {
-			i.deferUpdate();
+			if (i.user.bot) return false;
+			i.deferUpdate().catch(() => null);
 			return true;
 		};
 
@@ -67,99 +68,108 @@ module.exports = {
 			componentType: Discord.ComponentType.Button,
 			time: 30000,
 		})
-			.catch((err) => {})
+			.catch(() => null)
 			.then(async (m) => {
-				// If no one clicked the button :(
+				try {
+					// If no one clicked the button :(
 
-				if (!m) {
+					if (!m) {
+						/**
+						 * @type {Discord.ActionRowBuilder<Discord.ButtonBuilder>}
+						 */
+						const expiredRow = new Discord.ActionRowBuilder();
+
+						await msg
+							.edit({
+								embeds: [
+									embed.setDescription(
+										`${embed.data.description}\n\n> **Nobody clicked in time!** It was really simple tho.`,
+									),
+								],
+								components: [
+									expiredRow.addComponents(
+										new Discord.ButtonBuilder()
+											.setCustomId('event-clicker')
+											.setLabel('Speed Click!')
+											.setStyle(
+												Discord.ButtonStyle.Danger,
+											)
+											.setDisabled(true),
+									),
+								],
+							})
+							.catch(() => null);
+
+						return;
+					}
+
+					// Edit the embed after the event ends.
+
 					/**
 					 * @type {Discord.ActionRowBuilder<Discord.ButtonBuilder>}
 					 */
-					const actionRow = new Discord.ActionRowBuilder();
+					const winnerRow = new Discord.ActionRowBuilder();
 
-					msg.edit({
-						embeds: [
-							embed.setDescription(
-								`${embed.data.description}\n\n> **Nobody clicked in time!** It was really simple tho.`,
-							),
-						],
-						components: [
-							actionRow.addComponents(
-								new Discord.ButtonBuilder()
-									.setCustomId('event-clicker')
-									.setLabel('Speed Click!')
-									.setStyle(Discord.ButtonStyle.Danger)
-									.setDisabled(true),
-							),
-						],
+					await msg
+						.edit({
+							embeds: [
+								embed.setDescription(
+									`${embed.data.description}\n\n> **${m.user} was the first to click!** GG!`,
+								),
+							],
+							components: [
+								winnerRow.addComponents(
+									new Discord.ButtonBuilder()
+										.setCustomId('event-clicker')
+										.setLabel('Speed Click!')
+										.setStyle(Discord.ButtonStyle.Success)
+										.setDisabled(true),
+								),
+							],
+						})
+						.catch(() => null);
+
+					// Fetch user database and config file.
+
+					const userDB = manager.getUserDB();
+					const config = manager.getConfigFile();
+
+					// Find the winner user in the database.
+
+					let user = userDB.find((f) => f.user_id == m.user.id);
+
+					if (!user) {
+						user = new DatabaseUser(m.user.id);
+						userDB.push(user);
+					}
+
+					// Get random coins for the winner.
+
+					const coins = random(
+						config.settings.win_min,
+						config.settings.win_max,
+					);
+
+					// Add coins & win count to the winner's balance & database.
+
+					user.balance += coins;
+					user.won_times = (user.won_times || 0) + 1;
+
+					await manager.putUserDB(userDB, {
+						type: LogTypes.ChatGameSpeedClicker,
+						initiator: m.user,
 					});
 
-					return;
+					// Send output of winning.
+
+					await message.channel
+						.send({
+							embeds: [ChatWin(m.user, this.name, coins)],
+						})
+						.catch(() => null);
+				} catch {
+					// Ignore transient errors during game wrap-up
 				}
-
-				// Edit the embed after the event ends.
-
-				/**
-				 * @type {Discord.ActionRowBuilder<Discord.ButtonBuilder>}
-				 */
-				const actionRow = new Discord.ActionRowBuilder();
-
-				msg.edit({
-					embeds: [
-						embed.setDescription(
-							`${embed.data.description}\n\n> **${m.user} was the first to click!** GG!`,
-						),
-					],
-					components: [
-						actionRow.addComponents(
-							new Discord.ButtonBuilder()
-								.setCustomId('event-clicker')
-								.setLabel('Speed Click!')
-								.setStyle(Discord.ButtonStyle.Success)
-								.setDisabled(true),
-						),
-					],
-				});
-
-				// Fetch user database and config file.
-
-				const userDB = manager.getUserDB();
-				const config = manager.getConfigFile();
-
-				// Find the winner user in the database.
-
-				let user = userDB.find((f) => f.user_id == m.user.id);
-
-				// If user is not in database.
-
-				if (!user) user = new DatabaseUser(m.user.id);
-
-				// Get random coins for the winner.
-
-				const coins = random(
-					config.settings.win_min,
-					config.settings.win_max,
-				);
-
-				// Add coins to the winner's balance & database.
-
-				user.balance += coins;
-				userDB.indexOf(user) != -1
-					? (userDB[userDB.indexOf(user)] = user)
-					: userDB.push(user);
-
-				await manager.putUserDB(userDB, {
-					type: LogTypes.ChatGameSpeedClicker,
-					initiator: message.author,
-				});
-
-				// Send output of winning.
-
-				message.channel.send({
-					embeds: [ChatWin(m.user, this.name, coins)],
-				});
-
-				return;
 			});
 	},
 };

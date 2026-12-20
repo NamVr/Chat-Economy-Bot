@@ -38,6 +38,7 @@ module.exports = {
 			option
 				.setName('amount')
 				.setRequired(true)
+				.setMinValue(1)
 				.setDescription('The total amount you are trying to share.'),
 		),
 	cooldown: 5,
@@ -53,9 +54,27 @@ module.exports = {
 		 */
 		let amount = interaction.options.getInteger('amount', true);
 
+		if (!Number.isSafeInteger(amount) || amount <= 0) {
+			await interaction.reply({
+				content: 'Transfer amount must be a positive whole number!',
+				ephemeral: true,
+			});
+
+			return;
+		}
+
 		if (user.id == interaction.user.id) {
 			await interaction.reply({
 				content: "You can't transfer money to yourself, idiot.",
+				ephemeral: true,
+			});
+
+			return;
+		}
+
+		if (user.bot) {
+			await interaction.reply({
+				content: "You can't transfer money to a bot!",
 				ephemeral: true,
 			});
 
@@ -66,9 +85,13 @@ module.exports = {
 
 		// Find the user (index) in the database.
 
-		const dbUserSender = userDB.find(
+		let dbUserSender = userDB.find(
 			(m) => m.user_id == interaction.user.id,
 		);
+		if (!dbUserSender) {
+			dbUserSender = new DatabaseUser(interaction.user.id);
+			userDB.push(dbUserSender);
+		}
 		let dbUserReceiver = userDB.find((m) => m.user_id == user.id);
 
 		if (!dbUserReceiver) dbUserReceiver = new DatabaseUser(user.id);
@@ -78,21 +101,30 @@ module.exports = {
 
 			await interaction.reply({
 				content: 'You have insufficient balance to share/transfer!',
+				ephemeral: true,
 			});
 
 			return;
-		} else if (amount <= dbUserSender.balance) {
+		} else {
 			// Sufficient balance, process the transaction.
 
 			/**
 			 * @description The "tax percent" from configuration
 			 */
-			const tax_percent = manager.getConfigFile().commands.transfer.tax;
+			const rawTaxPercent = Number(
+				manager.getConfigFile().commands.transfer.tax,
+			);
+			const tax_percent = Number.isFinite(rawTaxPercent)
+				? Math.min(100, Math.max(0, rawTaxPercent))
+				: 0;
 
 			/**
 			 * @description The "tax" on transfer amount
 			 */
-			const tax = Math.ceil(amount * (tax_percent / 100));
+			const tax = Math.min(
+				amount,
+				Math.max(0, Math.ceil(amount * (tax_percent / 100))),
+			);
 
 			/**
 			 * @description The "final amount" to be transferred (after taxes)

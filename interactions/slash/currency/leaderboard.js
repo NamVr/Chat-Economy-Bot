@@ -43,7 +43,7 @@ module.exports = {
 		const str = userDB
 			.sort((a, b) => b.balance - a.balance)
 			.filter((user) => client.users.cache.has(user.user_id))
-			.slice(0, 9)
+			.slice(0, 10)
 			.map(
 				(user, position) =>
 					`(${position + 1}) <@${
@@ -55,8 +55,8 @@ module.exports = {
 		// Make a stylish embed result!
 
 		const embed = new EmbedBuilder()
-			.setTitle(`${interaction.guild.name}'s Leaderboard`)
-			.setDescription(str)
+			.setTitle(`${interaction.guild?.name || 'Server'}'s Leaderboard`)
+			.setDescription(str || 'No users on the leaderboard yet.')
 			.setColor('Random')
 			.setTimestamp();
 

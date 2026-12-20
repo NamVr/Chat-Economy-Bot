@@ -13,8 +13,9 @@ const {
 	EmbedBuilder,
 	ComponentType,
 } = require('discord.js');
-const config = require('../../../config.json');
+const manager = require('../../../functions/database');
 const parseDuration = require('../../../functions/parseDuration');
+const { formatUserList } = require('../../../functions/database/events');
 
 /**
  * @type {import('../../../typings').SlashInteractionCommand}
@@ -37,9 +38,11 @@ module.exports = {
 				)
 				.setRequired(true),
 		),
+	ownerOnly: true,
 	cooldown: 0,
 
 	async execute(interaction) {
+		const config = manager.getConfigFile();
 		if (config.internal.owner_id !== interaction.user.id) {
 			return await interaction.reply({
 				content: '-# Access Denied',
@@ -47,15 +50,35 @@ module.exports = {
 			});
 		}
 
+		if (!interaction.guild) {
+			return await interaction.reply({
+				content: '-# This command can only be used inside a server.',
+				ephemeral: true,
+			});
+		}
+
 		/** @type {import('discord.js').Role} */
 		const role = interaction.options.getRole('role', true);
+
+		if (
+			role.id === interaction.guild.id ||
+			role.managed ||
+			!role.editable
+		) {
+			return await interaction.reply({
+				content:
+					'-# Cannot run an AFK check on that role (it is `@everyone`, managed by an integration, or higher than the bot\'s role).',
+				ephemeral: true,
+			});
+		}
+
 		const durationInput = interaction.options.getString('duration', true);
 
 		const durationMs = parseDuration(durationInput);
 		if (!durationMs || durationMs <= 0) {
 			return await interaction.reply({
 				content:
-					'-# Invalid duration! Use formats like `2h 1m`, `15m`, or `30s`.',
+					'-# Invalid duration! Use formats like `2h 1m`, `15m`, or `30s` (max `7d`).',
 				ephemeral: true,
 			});
 		}
@@ -64,25 +87,26 @@ module.exports = {
 
 		/** @type {Map<string, import('discord.js').GuildMember>} */
 		const inactiveMembers = new Map(
-			role.members.map((member) => [member.id, member]),
+			role.members
+				.filter((member) => !member.user.bot)
+				.map((member) => [member.id, member]),
 		);
 		/** @type {Map<string, import('discord.js').GuildMember>} */
 		const activeMembers = new Map();
 
 		const buildEmbed = () => {
-			const activeList =
-				activeMembers.size > 0
-					? Array.from(activeMembers.keys())
-							.map((id) => `<@${id}>`)
-							.join('\n')
-					: 'None';
+			const activeList = formatUserList(Array.from(activeMembers.keys()), {
+				separator: '\n',
+				maxChars: 950,
+			});
 
-			const inactiveList =
-				inactiveMembers.size > 0
-					? Array.from(inactiveMembers.keys())
-							.map((id) => `<@${id}>`)
-							.join('\n')
-					: 'None';
+			const inactiveList = formatUserList(
+				Array.from(inactiveMembers.keys()),
+				{
+					separator: '\n',
+					maxChars: 950,
+				},
+			);
 
 			return new EmbedBuilder()
 				.setTitle('AFK Checker')
@@ -124,30 +148,34 @@ module.exports = {
 		});
 
 		collector.on('collect', async (buttonInteraction) => {
-			const userId = buttonInteraction.user.id;
+			try {
+				const userId = buttonInteraction.user.id;
 
-			if (activeMembers.has(userId)) {
-				return await buttonInteraction.reply({
-					content: '-# You are already marked as active!',
-					ephemeral: true,
+				if (activeMembers.has(userId)) {
+					return await buttonInteraction.reply({
+						content: '-# You are already marked as active!',
+						ephemeral: true,
+					});
+				}
+
+				if (!inactiveMembers.has(userId)) {
+					return await buttonInteraction.reply({
+						content: `-# You do not have the <@&${role.id}> role!`,
+						ephemeral: true,
+					});
+				}
+
+				const member = inactiveMembers.get(userId);
+				inactiveMembers.delete(userId);
+				activeMembers.set(userId, member);
+
+				await buttonInteraction.update({
+					embeds: [buildEmbed()],
+					components: [row],
 				});
+			} catch {
+				// Ignore transient interaction errors
 			}
-
-			if (!inactiveMembers.has(userId)) {
-				return await buttonInteraction.reply({
-					content: `-# You do not have the <@&${role.id}> role!`,
-					ephemeral: true,
-				});
-			}
-
-			const member = inactiveMembers.get(userId);
-			inactiveMembers.delete(userId);
-			activeMembers.set(userId, member);
-
-			await buttonInteraction.update({
-				embeds: [buildEmbed()],
-				components: [row],
-			});
 		});
 
 		collector.on('end', async () => {
@@ -161,8 +189,9 @@ module.exports = {
 				disabledButton,
 			);
 
-			await interaction
-				.editReply({
+			// Use response.edit (bot token) instead of interaction.editReply (15-min token limit).
+			await response
+				.edit({
 					embeds: [buildEmbed()],
 					components: [disabledRow],
 				})

@@ -43,16 +43,27 @@ module.exports = {
 		const helpEmbed = new EmbedBuilder().setColor('Random');
 
 		if (name) {
-			name = name.toLowerCase();
+			name = name.trim().toLowerCase().slice(0, 100);
 			// If a single command has been asked for, send only this command's help.
 			// Added in version 3.1.0
 			helpEmbed.setTitle(`Help for \`${name}\` command`);
 			if (commands.has(name)) {
 				const command = commands.get(name).data;
-				if (command.description)
+				const options = command.options || [];
+				if (command.description) {
 					helpEmbed.setDescription(
-						command.description + '\n\n**Parameters:**',
+						options.length > 0
+							? `${command.description}\n\n**Parameters:**`
+							: command.description,
 					);
+				}
+				for (const opt of options.slice(0, 25)) {
+					helpEmbed.addFields({
+						name: opt.name || 'option',
+						value: opt.description || 'No description',
+						inline: true,
+					});
+				}
 			} else {
 				helpEmbed
 					.setDescription(

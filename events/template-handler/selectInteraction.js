@@ -49,11 +49,16 @@ module.exports = {
 			return;
 		} catch (err) {
 			log.error(err);
-			await interaction.reply({
+			const errorPayload = {
 				content:
 					'There was an issue while executing that select menu option!',
 				ephemeral: true,
-			});
+			};
+			if (interaction.replied || interaction.deferred) {
+				await interaction.followUp(errorPayload).catch(() => null);
+			} else {
+				await interaction.reply(errorPayload).catch(() => null);
+			}
 			return;
 		}
 	},

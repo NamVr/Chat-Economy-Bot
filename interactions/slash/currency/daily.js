@@ -17,6 +17,7 @@ const { EmbedBuilder } = require('discord.js');
 const { SlashCommandBuilder } = require('discord.js');
 
 const manager = require('../../../functions/database');
+const { DatabaseUser } = require('../../../functions/database/create');
 const { LogTypes } = require('../../../functions/constants');
 
 /**
@@ -46,7 +47,20 @@ module.exports = {
 
 		// Get the user from the database.
 
-		const dbUser = userDB.find((m) => m.user_id == interaction.user.id);
+		let dbUser = userDB.find((m) => m.user_id == interaction.user.id);
+		if (!dbUser) {
+			dbUser = new DatabaseUser(interaction.user.id);
+			userDB.push(dbUser);
+		}
+		if (!dbUser.time_data || typeof dbUser.time_data !== 'object') {
+			dbUser.time_data = { daily: { last: 0, streak: 0 } };
+		}
+		if (
+			!dbUser.time_data.daily ||
+			typeof dbUser.time_data.daily !== 'object'
+		) {
+			dbUser.time_data.daily = { last: 0, streak: 0 };
+		}
 
 		// Check if daily is available.
 

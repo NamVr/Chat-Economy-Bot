@@ -12,6 +12,7 @@ const { SlashCommandBuilder } = require('discord.js');
 
 const random = require('../../../functions/get/random-number');
 const manager = require('../../../functions/database');
+const { DatabaseUser } = require('../../../functions/database/create');
 const workStrings = require('../../../messages/strings/work.json');
 const { LogTypes } = require('../../../functions/constants');
 
@@ -36,7 +37,11 @@ module.exports = {
 
 		const userDB = manager.getUserDB();
 
-		const user = userDB.find((f) => f.user_id == interaction.user.id);
+		let user = userDB.find((f) => f.user_id == interaction.user.id);
+		if (!user) {
+			user = new DatabaseUser(interaction.user.id);
+			userDB.push(user);
+		}
 
 		// Create a probability of win/loss by 90/10%.
 
@@ -49,8 +54,21 @@ module.exports = {
 		} else {
 			// Negative :(
 
-			amount = -random(workConfig.negative_min, workConfig.negative_max);
+			amount = -Math.abs(
+				random(workConfig.negative_min, workConfig.negative_max),
+			);
 		}
+
+		// Update the user in the user database (floor balance at 0).
+
+		const oldBalance = user.balance;
+		user.balance = Math.max(0, user.balance + amount);
+		const actualDelta = user.balance - oldBalance;
+
+		await manager.putUserDB(userDB, {
+			type: LogTypes.EconomyCommandWork,
+			initiator: interaction.user,
+		});
 
 		// Generate the results.
 
@@ -87,7 +105,7 @@ module.exports = {
 				.setDescription(
 					`${job[1].replace(
 						'{{amount}}',
-						`**${-amount} ${currency.name}**`,
+						`**${Math.abs(actualDelta)} ${currency.name}**`,
 					)}`,
 				);
 		}
@@ -96,18 +114,6 @@ module.exports = {
 
 		await interaction.reply({
 			embeds: [embed],
-		});
-
-		// Update the user in the user database.
-
-		user.balance += amount;
-
-		userDB.indexOf(user) != -1
-			? (userDB[userDB.indexOf(user)] = user)
-			: userDB.push(user);
-		await manager.putUserDB(userDB, {
-			type: LogTypes.EconomyCommandWork,
-			initiator: interaction.user,
 		});
 
 		// The job is done!

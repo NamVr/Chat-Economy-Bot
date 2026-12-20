@@ -11,12 +11,13 @@ const fs = require('fs');
 const fileExists = require('./fileExists');
 const delay = require('./delay');
 
-// Find config path.
+// Always read from existing config.json if present, otherwise seed from config-example.json.
+// Always write secrets ONLY to ./config.json (gitignored), NEVER back to config-example.json.
 
-let configPath = '';
-fileExists('./config-example.json')
-	? (configPath = './config-example.json')
-	: (configPath = './config.json');
+const targetConfigPath = './config.json';
+const templateConfigPath = fileExists(targetConfigPath)
+	? targetConfigPath
+	: './config-example.json';
 
 // Import console-related modules.
 
@@ -52,10 +53,13 @@ log.info('Please answer all questions step by step to complete your config!\n');
 // Read the required config file.
 
 try {
-	var jsonString = fs.readFileSync(configPath, {
+	var jsonString = fs.readFileSync(templateConfigPath, {
 		encoding: 'utf-8',
 	});
-} catch (error) {}
+} catch (error) {
+	log.error(`Failed to read template config (${templateConfigPath}):`, error);
+	process.exit(1);
+}
 
 // Parse the required config file.
 
@@ -138,16 +142,19 @@ const question4 = () => {
 // This will happen when .close() is called.
 
 rl.on('close', async function () {
-	// Write to the config file.
+	// Write secrets ONLY to ./config.json (never to config-example.json) with owner-only permissions.
 
-	fs.writeFile(configPath, JSON.stringify(config, null, 2), (err) => {
+	try {
+		fs.writeFileSync(targetConfigPath, JSON.stringify(config, null, 2), {
+			encoding: 'utf-8',
+			mode: 0o600,
+		});
+	} catch (err) {
 		// IF ERROR BOT WILL BE TERMINATED!
 
-		if (err) {
-			log.error('Error writing file:', err);
-			return process.exit(1);
-		}
-	});
+		log.error('Error writing file:', err);
+		return process.exit(1);
+	}
 
 	// Shows output!
 
@@ -185,40 +192,35 @@ process.on('SIGINT', function () {
 // Main file function.
 
 const main = async () => {
-	// Check config file and rename if needed.
+	// Ensure config.json exists by copying config-example.json (do not overwrite/remove tracked template).
 
-	if (fileExists('./config-example.json')) {
-		fs.rename('./config-example.json', './config.json', (err) => {
-			if (err) throw err;
-			log.success('[RENAMED] config-example.json >> config.json.');
-		});
+	if (fileExists(targetConfigPath)) {
+		log.info('[CHECK] Configuration file already exists.');
+	} else if (fileExists('./config-example.json')) {
+		fs.copyFileSync('./config-example.json', targetConfigPath);
+		fs.chmodSync(targetConfigPath, 0o600);
+		log.success('[COPIED] config-example.json >> config.json.');
 	} else {
-		if (fileExists('./config.json')) {
-			log.info('[CHECK] Configuration file already exists.');
-		} else {
-			log.warn('A REQUIRED FILE IS MISSING!');
-			log.error(
-				`ERROR: CAN'T FIND CONFIGURATION FILE (config-example.json) Please make sure it exists!`,
-			);
-		}
+		log.warn('A REQUIRED FILE IS MISSING!');
+		log.error(
+			`ERROR: CAN'T FIND CONFIGURATION FILE (config-example.json) Please make sure it exists!`,
+		);
+		process.exit(1);
 	}
 
-	// Check database folder, rename if needed.
+	// Ensure database folder exists by copying database-example (preserve tracked template).
 
-	if (fileExists('./database-example')) {
-		fs.rename('./database-example', './database', (err) => {
-			if (err) throw err;
-			log.success('[RENAMED] /database-example >> /database.');
-		});
+	if (fileExists('./database')) {
+		log.info('[CHECK] Database directory already exists.');
+	} else if (fileExists('./database-example')) {
+		fs.cpSync('./database-example', './database', { recursive: true });
+		log.success('[COPIED] /database-example >> /database.');
 	} else {
-		if (fileExists('./database')) {
-			log.info('[CHECK] Database directory already exists.');
-		} else {
-			log.warn('A REQUIRED FOLDER IS MISSING!');
-			log.error(
-				`ERROR: CAN'T FIND DATABASE DIRECTORY (/database-example) Please make sure it exists!`,
-			);
-		}
+		log.warn('A REQUIRED FOLDER IS MISSING!');
+		log.error(
+			`ERROR: CAN'T FIND DATABASE DIRECTORY (/database-example) Please make sure it exists!`,
+		);
+		process.exit(1);
 	}
 
 	// Call out a delay to complete these operations / output.

@@ -31,9 +31,12 @@ module.exports = {
 	 */
 
 	async execute(message) {
+		// Ignore bot messages immediately before reading config from disk.
+		if (message.author.bot) return;
+
 		// Declares const to be used.
 
-		const { client, guild, channel, content, author } = message;
+		const { client, content } = message;
 
 		const config = manager.getConfigFile();
 
@@ -46,9 +49,13 @@ module.exports = {
 			message.content == `<@${client.user.id}>` ||
 			message.content == `<@!${client.user.id}>`
 		) {
-			require('../../messages/onMention').execute(message);
+			await require('../../messages/onMention')
+				.execute(message)
+				.catch((err) => log.error(err));
 			return;
 		}
+
+		if (!prefix) return;
 
 		/**
 		 * @description Converts prefix to lowercase.
@@ -87,12 +94,8 @@ module.exports = {
 		 * @description Name of the command received from first argument of the args array.
 		 */
 
-		const commandName = args.shift().toLowerCase();
-
-		// Check if mesage does not starts with prefix, or message author is bot. If yes, return.
-
-		if (!message.content.startsWith(matchedPrefix) || message.author.bot)
-			return;
+		const commandName = (args.shift() || '').toLowerCase();
+		if (!commandName) return;
 
 		/**
 		 * @description The message command object.
@@ -238,12 +241,15 @@ module.exports = {
 
 		// execute the final command. Put everything above this.
 		try {
-			command.execute(message, args);
+			await command.execute(message, args);
 		} catch (error) {
 			log.error(error);
-			message.reply({
-				content: 'There was an error trying to execute that command!',
-			});
+			await message
+				.reply({
+					content:
+						'There was an error trying to execute that command!',
+				})
+				.catch(() => null);
 		}
 	},
 };

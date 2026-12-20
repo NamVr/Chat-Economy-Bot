@@ -49,88 +49,88 @@ module.exports = {
 			embeds: [embed],
 		});
 
-		// Create a chat filter & collector.
+		// Create a chat filter & collector (ignoring bots).
 
-		const filter = (m) => m.content.toLowerCase() == answer.toString();
+		const filter = (m) =>
+			!m.author.bot && m.content.trim().toLowerCase() === answer.toString();
 		const collector = message.channel.createMessageCollector({
 			filter,
+			max: 1,
 			time: 30000,
-		});
-
-		// When the answer has been answered, call off the collector on first answer.
-
-		collector.on('collect', () => {
-			collector.stop();
 		});
 
 		// Execute the rest of the code when the collector has been stopped.
 
 		collector.on('end', async (m) => {
-			// If no one answered the question :(
+			try {
+				const winnerMsg = m.first();
+				if (!winnerMsg) {
+					await msg
+						.edit({
+							embeds: [
+								embed.setDescription(
+									`${embed.data.description}\n\n> **Nobody answered in time!** The answer was \`${answer}\`!`,
+								),
+							],
+						})
+						.catch(() => null);
 
-			if (!m.last()) {
-				msg.edit({
-					embeds: [
-						embed.setDescription(
-							`${embed.data.description}\n\n> **Nobody answered in time!** The answer was \`${answer}\`!`,
-						),
-					],
+					return;
+				}
+
+				const winner = winnerMsg.author;
+
+				await msg
+					.edit({
+						embeds: [
+							embed.setDescription(
+								`${embed.data.description}\n\n> **${winner} was the first to answer!** The answer was \`${answer}\`!`,
+							),
+						],
+					})
+					.catch(() => null);
+
+				// Fetch user database and config file.
+
+				const userDB = manager.getUserDB();
+				const config = manager.getConfigFile();
+
+				// Find the winner user in the database.
+
+				let user = userDB.find((f) => f.user_id == winner.id);
+
+				if (!user) {
+					user = new DatabaseUser(winner.id);
+					userDB.push(user);
+				}
+
+				// Get random coins for the winner.
+
+				const coins = random(
+					config.settings.win_min,
+					config.settings.win_max,
+				);
+
+				// Add coins & win count to the winner's balance & database.
+
+				user.balance += coins;
+				user.won_times = (user.won_times || 0) + 1;
+
+				await manager.putUserDB(userDB, {
+					type: LogTypes.ChatGameMathEquation,
+					initiator: winner,
 				});
 
-				return;
+				// Send output of winning.
+
+				await message.channel
+					.send({
+						embeds: [ChatWin(winner, this.name, coins)],
+					})
+					.catch(() => null);
+			} catch {
+				// Ignore transient errors during game wrap-up
 			}
-
-			// Edit the embed after the event ends.
-
-			msg.edit({
-				embeds: [
-					embed.setDescription(
-						`${embed.data.description}\n\n> **${
-							m.last().author
-						} was the first to answer!** The answer was \`${answer}\`!`,
-					),
-				],
-			});
-
-			// Fetch user database and config file.
-
-			const userDB = manager.getUserDB();
-			const config = manager.getConfigFile();
-
-			// Find the winner user in the database.
-
-			let user = userDB.find((f) => f.user_id == m.last().author.id);
-
-			// If user is not in database.
-
-			if (!user) user = new DatabaseUser(m.last().author.id);
-
-			// Get random coins for the winner.
-
-			const coins = random(
-				config.settings.win_min,
-				config.settings.win_max,
-			);
-
-			// Add coins to the winner's balance & database.
-
-			user.balance += coins;
-			userDB.indexOf(user) != -1
-				? (userDB[userDB.indexOf(user)] = user)
-				: userDB.push(user);
-
-			await manager.putUserDB(userDB, {
-				type: LogTypes.ChatGameMathEquation,
-				initiator: message.author,
-			});
-
-			// Send output of winning.
-
-			message.channel.send({
-				embeds: [ChatWin(m.last().author, this.name, coins)],
-			});
-
-			return;
 		});
 	},
 };

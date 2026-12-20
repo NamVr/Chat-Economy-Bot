@@ -71,11 +71,26 @@ module.exports = {
 			.setColor('Random')
 			.setTimestamp();
 
-		for (const key of Object.keys(dbUser.items)) {
+		const items =
+			dbUser.items && typeof dbUser.items === 'object'
+				? dbUser.items
+				: {};
+		const itemEntries = Object.entries(items).filter(
+			([, qty]) => Number(qty) > 0,
+		);
+
+		if (itemEntries.length === 0) {
 			embed.addFields({
-				name: `${key}`,
-				value: `Amount: ${dbUser.items[key]}`,
+				name: 'Items',
+				value: 'No shop items owned yet.',
 			});
+		} else {
+			for (const [itemKey, qty] of itemEntries.slice(0, 25)) {
+				embed.addFields({
+					name: `${itemKey}`.slice(0, 256),
+					value: `Amount: ${qty}`,
+				});
+			}
 		}
 
 		await interaction.reply({

@@ -32,7 +32,11 @@ module.exports = {
 			interaction.options.getUser('user') || interaction.user;
 
 		const db = getEventsDB();
-		const stats = db.users[targetUser.id] || {
+		const stats = (Object.prototype.hasOwnProperty.call(
+			db.users,
+			targetUser.id,
+		) &&
+			db.users[targetUser.id]) || {
 			user_id: targetUser.id,
 			participated: 0,
 			won: 0,

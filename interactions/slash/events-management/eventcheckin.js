@@ -13,7 +13,7 @@ const {
 	EmbedBuilder,
 	ComponentType,
 } = require('discord.js');
-const config = require('../../../config.json');
+const manager = require('../../../functions/database');
 const parseDuration = require('../../../functions/parseDuration');
 const { formatUserList } = require('../../../functions/database/events');
 
@@ -53,9 +53,11 @@ module.exports = {
 				.setMinValue(1)
 				.setRequired(false),
 		),
+	ownerOnly: true,
 	cooldown: 0,
 
 	async execute(interaction) {
+		const config = manager.getConfigFile();
 		if (config.internal.owner_id !== interaction.user.id) {
 			return await interaction.reply({
 				content: '-# Access Denied',
@@ -63,9 +65,29 @@ module.exports = {
 			});
 		}
 
-		const title = interaction.options.getString('title', true).trim();
+		if (!interaction.guild) {
+			return await interaction.reply({
+				content: '-# This command can only be used inside a server.',
+				ephemeral: true,
+			});
+		}
+
+		const title = interaction.options.getString('title', true).trim().slice(0, 200);
 		/** @type {import('discord.js').Role} */
 		const role = interaction.options.getRole('role', true);
+
+		if (
+			role.id === interaction.guild.id ||
+			role.managed ||
+			!role.editable
+		) {
+			return await interaction.reply({
+				content:
+					'-# Cannot use that role for check-in (it is `@everyone`, managed by an integration, or higher than the bot\'s role).',
+				ephemeral: true,
+			});
+		}
+
 		const durationInput = interaction.options.getString('duration', true);
 		const maxParticipants =
 			interaction.options.getInteger('max_participants');
@@ -74,7 +96,7 @@ module.exports = {
 		if (!durationMs || durationMs <= 0) {
 			return await interaction.reply({
 				content:
-					'-# Invalid duration! Use formats like `2h 1m`, `15m`, or `30s`.',
+					'-# Invalid duration! Use formats like `2h 1m`, `15m`, or `30s` (max `7d`).',
 				ephemeral: true,
 			});
 		}
@@ -156,77 +178,91 @@ module.exports = {
 		});
 
 		collector.on('collect', async (buttonInteraction) => {
-			const userId = buttonInteraction.user.id;
+			try {
+				const userId = buttonInteraction.user.id;
+				const liveConfig = manager.getConfigFile();
 
-			if (buttonInteraction.customId === 'event_checkin_close') {
-				if (config.internal.owner_id !== userId) {
-					return await buttonInteraction.reply({
-						content: '-# Only the event host can close check-in.',
-						ephemeral: true,
+				if (buttonInteraction.customId === 'event_checkin_close') {
+					if (liveConfig.internal.owner_id !== userId) {
+						return await buttonInteraction.reply({
+							content:
+								'-# Only the event host can close check-in.',
+							ephemeral: true,
+						});
+					}
+
+					await buttonInteraction.deferUpdate();
+					collector.stop('closed');
+					return;
+				}
+
+				/** @type {import('discord.js').GuildMember} */
+				const member = buttonInteraction.member;
+
+				if (buttonInteraction.customId === 'event_checkin_join') {
+					if (participants.has(userId)) {
+						return await buttonInteraction.reply({
+							content:
+								'-# You are already checked in for this event!',
+							ephemeral: true,
+						});
+					}
+
+					if (
+						maxParticipants &&
+						participants.size >= maxParticipants
+					) {
+						return await buttonInteraction.reply({
+							content: `-# This event is full (**${maxParticipants}/${maxParticipants}** participants).`,
+							ephemeral: true,
+						});
+					}
+
+					// Reserve slot before awaiting Discord API to prevent concurrent cap bypass.
+					participants.add(userId);
+					try {
+						await member.roles.add(role);
+					} catch {
+						participants.delete(userId);
+						return await buttonInteraction.reply({
+							content: `-# Failed to assign <@&${role.id}>. Please check the bot's role permissions and hierarchy.`,
+							ephemeral: true,
+						});
+					}
+
+					return await buttonInteraction.update({
+						embeds: [buildEmbed(false)],
+						components: [row],
 					});
 				}
 
-				await buttonInteraction.deferUpdate();
-				collector.stop('closed');
-				return;
-			}
+				if (buttonInteraction.customId === 'event_checkin_leave') {
+					if (!participants.has(userId)) {
+						return await buttonInteraction.reply({
+							content:
+								'-# You are not checked in for this event.',
+							ephemeral: true,
+						});
+					}
 
-			/** @type {import('discord.js').GuildMember} */
-			const member = buttonInteraction.member;
+					participants.delete(userId);
+					try {
+						await member.roles.remove(role);
+					} catch {
+						participants.add(userId);
+						return await buttonInteraction.reply({
+							content: `-# Failed to remove <@&${role.id}>. Please check the bot's role permissions and hierarchy.`,
+							ephemeral: true,
+						});
+					}
 
-			if (buttonInteraction.customId === 'event_checkin_join') {
-				if (participants.has(userId)) {
-					return await buttonInteraction.reply({
-						content: '-# You are already checked in for this event!',
-						ephemeral: true,
+					return await buttonInteraction.update({
+						embeds: [buildEmbed(false)],
+						components: [row],
 					});
 				}
-
-				if (maxParticipants && participants.size >= maxParticipants) {
-					return await buttonInteraction.reply({
-						content: `-# This event is full (**${maxParticipants}/${maxParticipants}** participants).`,
-						ephemeral: true,
-					});
-				}
-
-				try {
-					await member.roles.add(role);
-				} catch {
-					return await buttonInteraction.reply({
-						content: `-# Failed to assign <@&${role.id}>. Please check the bot's role permissions and hierarchy.`,
-						ephemeral: true,
-					});
-				}
-
-				participants.add(userId);
-				return await buttonInteraction.update({
-					embeds: [buildEmbed(false)],
-					components: [row],
-				});
-			}
-
-			if (buttonInteraction.customId === 'event_checkin_leave') {
-				if (!participants.has(userId)) {
-					return await buttonInteraction.reply({
-						content: '-# You are not checked in for this event.',
-						ephemeral: true,
-					});
-				}
-
-				try {
-					await member.roles.remove(role);
-				} catch {
-					return await buttonInteraction.reply({
-						content: `-# Failed to remove <@&${role.id}>. Please check the bot's role permissions and hierarchy.`,
-						ephemeral: true,
-					});
-				}
-
-				participants.delete(userId);
-				return await buttonInteraction.update({
-					embeds: [buildEmbed(false)],
-					components: [row],
-				});
+			} catch {
+				// Ignore transient interaction errors
 			}
 		});
 
@@ -237,8 +273,9 @@ module.exports = {
 				ButtonBuilder.from(closeButton).setDisabled(true),
 			);
 
-			await interaction
-				.editReply({
+			// Use response.edit (bot token) instead of interaction.editReply (15-min token limit).
+			await response
+				.edit({
 					embeds: [buildEmbed(true)],
 					components: [disabledRow],
 				})

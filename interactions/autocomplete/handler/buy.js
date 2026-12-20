@@ -34,8 +34,11 @@ module.exports = {
 
 			await interaction.respond(
 				filtered.map((item) => ({
-					name: `${item.name} (${item.price} pity points)`,
-					value: item.name,
+					name: `${item.name} (${item.price} pity points)`.slice(
+						0,
+						100,
+					),
+					value: item.name.slice(0, 100),
 				})),
 			);
 
@@ -59,7 +62,10 @@ module.exports = {
 
 		// Respond the request here.
 		await interaction.respond(
-			filtered.map((choice) => ({ name: choice, value: choice })),
+			filtered.map((choice) => ({
+				name: choice.slice(0, 100),
+				value: choice.slice(0, 100),
+			})),
 		);
 
 		return;

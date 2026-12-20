@@ -7,8 +7,35 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const eventsPath = path.join(process.cwd(), 'database', 'events.json');
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Atomically writes UTF-8 content to disk via temp file + rename.
+ * @param {string} filePath
+ * @param {string} content
+ */
+function atomicWriteFileSync(filePath, content) {
+	const dir = path.dirname(filePath);
+	fs.mkdirSync(dir, { recursive: true });
+	const tmpPath = path.join(
+		dir,
+		`.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
+	);
+	try {
+		fs.writeFileSync(tmpPath, content, { encoding: 'utf-8' });
+		fs.renameSync(tmpPath, filePath);
+	} catch (err) {
+		try {
+			if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+		} catch {
+			// Ignore cleanup error
+		}
+		throw err;
+	}
+}
 
 /**
  * Returns a fresh empty events database structure.
@@ -26,11 +53,9 @@ function createDefaultEventsDB() {
  */
 function ensureEventsDBFile() {
 	if (!fs.existsSync(eventsPath)) {
-		fs.mkdirSync(path.dirname(eventsPath), { recursive: true });
-		fs.writeFileSync(
+		atomicWriteFileSync(
 			eventsPath,
 			JSON.stringify(createDefaultEventsDB(), null, 2),
-			{ encoding: 'utf-8' },
 		);
 	}
 }
@@ -48,22 +73,22 @@ function getEventsDB() {
 	return {
 		events: Array.isArray(parsed.events) ? parsed.events : [],
 		users:
-			parsed.users && typeof parsed.users === 'object'
+			parsed.users &&
+			typeof parsed.users === 'object' &&
+			!Array.isArray(parsed.users)
 				? parsed.users
 				: {},
 	};
 }
 
 /**
- * Writes the events database to disk.
+ * Writes the events database to disk atomically.
  * @param {import('../../typings').EventsDatabase} db
  * @returns {import('../../typings').EventsDatabase}
  */
 function saveEventsDB(db) {
 	ensureEventsDBFile();
-	fs.writeFileSync(eventsPath, JSON.stringify(db, null, 2), {
-		encoding: 'utf-8',
-	});
+	atomicWriteFileSync(eventsPath, JSON.stringify(db, null, 2));
 	return db;
 }
 
@@ -74,7 +99,11 @@ function saveEventsDB(db) {
  * @returns {import('../../typings').EventUserStats}
  */
 function getOrCreateEventUser(db, userId) {
-	if (!db.users[userId]) {
+	if (typeof userId !== 'string' || !userId || FORBIDDEN_KEYS.has(userId)) {
+		throw new Error('Invalid user ID.');
+	}
+
+	if (!Object.prototype.hasOwnProperty.call(db.users, userId)) {
 		db.users[userId] = {
 			user_id: userId,
 			participated: 0,
@@ -146,7 +175,10 @@ function recordEvent({
 	);
 	const losers = uniqueParticipants.filter((id) => !winnerSet.has(id));
 
-	const safePity = Math.max(0, Number.isFinite(pityPerLoss) ? pityPerLoss : 1);
+	const safePity = Math.max(
+		0,
+		Number.isFinite(pityPerLoss) ? Math.floor(pityPerLoss) : 1,
+	);
 
 	for (const winnerId of uniqueWinners) {
 		const userStats = getOrCreateEventUser(db, winnerId);

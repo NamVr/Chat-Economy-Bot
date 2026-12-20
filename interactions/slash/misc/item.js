@@ -115,6 +115,12 @@ module.exports = {
 
 		const shopDB = manager.getShopDB();
 
+		const FORBIDDEN_KEYS = new Set([
+			'__proto__',
+			'constructor',
+			'prototype',
+		]);
+
 		/**
 		 * Values fetched via interaction.
 		 */
@@ -127,7 +133,31 @@ module.exports = {
 
 			values.name = options.getString('name', true).trim();
 			values.price = options.getInteger('price', true);
-			values.description = options.getString('description').trim();
+			values.description = options.getString('description', true).trim();
+
+			if (
+				!values.name ||
+				values.name.length > 100 ||
+				FORBIDDEN_KEYS.has(values.name)
+			) {
+				await interaction.reply({
+					ephemeral: true,
+					content:
+						'ERROR, item name must be 1–100 characters and cannot use a reserved name!',
+				});
+
+				return;
+			}
+
+			if (!values.description || values.description.length > 1024) {
+				await interaction.reply({
+					ephemeral: true,
+					content:
+						'ERROR, item description must be 1–1024 characters!',
+				});
+
+				return;
+			}
 
 			// Finding Item from the database (if exists)
 
@@ -161,8 +191,8 @@ module.exports = {
 				if (ShopItem) {
 					// Item already exists, update the item in database.
 
-					let index = shopDB.indexOf(ShopItem);
-					Object.assign(shopDB.at(index), values);
+					ShopItem.price = values.price;
+					ShopItem.description = values.description;
 
 					// We will reply at the end to ensure all operations are done.
 				} else {

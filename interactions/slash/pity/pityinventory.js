@@ -27,7 +27,12 @@ module.exports = {
 	async execute(interaction) {
 		const user = interaction.options.getUser('user') || interaction.user;
 		const eventsDB = getEventsDB();
-		const userStats = eventsDB.users[user.id];
+		const userStats = Object.prototype.hasOwnProperty.call(
+			eventsDB.users,
+			user.id,
+		)
+			? eventsDB.users[user.id]
+			: undefined;
 
 		const pityPoints = userStats?.pity_points || 0;
 		const items = userStats?.items || {};

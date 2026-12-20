@@ -5,20 +5,26 @@
  * @version 3.0.0
  */
 
-// Extract fetch.
-
-const { fetch } = require('undici');
-
 /**
  * Fetch JSON Response using API Link.
  * @param {string} link The API Link.
+ * @param {number} [timeoutMs=10000] Request timeout in milliseconds.
  */
-async function JSONResponse(link) {
-	// Get the response.
+async function JSONResponse(link, timeoutMs = 10000) {
+	const parsed = new URL(link);
+	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+		throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+	}
 
-	const response = await fetch(link);
+	const response = await fetch(parsed.toString(), {
+		signal: AbortSignal.timeout(timeoutMs),
+	});
 
-	// Convert response into JSON.
+	if (!response.ok) {
+		throw new Error(
+			`HTTP ${response.status} ${response.statusText} from ${parsed.hostname}`,
+		);
+	}
 
 	/**
 	 * @type {any} Response Data.

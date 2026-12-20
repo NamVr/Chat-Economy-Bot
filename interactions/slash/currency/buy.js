@@ -17,8 +17,11 @@ const { EmbedBuilder, ChannelType } = require('discord.js');
 const { SlashCommandBuilder } = require('discord.js');
 
 const manager = require('../../../functions/database');
+const { DatabaseUser } = require('../../../functions/database/create');
 const { LogTypes } = require('../../../functions/constants');
 const { purchasePityItem } = require('../../../functions/database/pityShop');
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /**
  * @type {import('../../../typings').SlashInteractionCommand}
@@ -88,6 +91,13 @@ module.exports = {
 					});
 					return;
 				}
+
+				await interaction.reply({
+					content:
+						'This Pity Shop item is currently unavailable due to invalid item configuration.',
+					ephemeral: true,
+				});
+				return;
 			}
 
 			try {
@@ -147,7 +157,18 @@ module.exports = {
 
 		// Find the user (index) in the database.
 
-		const dbUser = userDB.find((m) => m.user_id == interaction.user.id);
+		let dbUser = userDB.find((m) => m.user_id == interaction.user.id);
+		if (!dbUser) {
+			dbUser = new DatabaseUser(interaction.user.id);
+			userDB.push(dbUser);
+		}
+		if (
+			!dbUser.items ||
+			typeof dbUser.items !== 'object' ||
+			Array.isArray(dbUser.items)
+		) {
+			dbUser.items = {};
+		}
 
 		// Find the shop item (index) in the database.
 
@@ -163,43 +184,51 @@ module.exports = {
 			});
 
 			return;
-		} else if (ShopItem) {
-			// Shop Item exists, check user balance and compare.
-
-			if (dbUser.balance < ShopItem.price) {
-				// ERROR: Insufficient balance to purchase!
-
-				await interaction.reply({
-					content: `You have insufficient balance to purchase this item.\nYou have ${
-						dbUser.balance
-					} balance, which is ${
-						ShopItem.price - dbUser.balance
-					} short to buy ${ShopItem.name} (${ShopItem.price})!`,
-					ephemeral: true,
-				});
-
-				return;
-			} else if (dbUser.balance >= ShopItem.price) {
-				// Sufficient balance, process the transaction.
-
-				dbUser.balance = dbUser.balance - ShopItem.price;
-				if (!dbUser.items[ShopItem.name]) {
-					dbUser.items[ShopItem.name] = 0;
-				}
-				dbUser.items[ShopItem.name] += 1;
-
-				userDB.indexOf(dbUser) != -1
-					? (userDB[userDB.indexOf(dbUser)] = dbUser)
-					: userDB.push(dbUser);
-
-				// We will reply to this interaction later after confirming the transaction.
-			}
 		}
 
-		await manager.putShopDB(shopDB, {
-			type: LogTypes.CurrencyCommandBuy,
-			initiator: interaction.user,
-		});
+		if (
+			FORBIDDEN_KEYS.has(ShopItem.name) ||
+			!Number.isSafeInteger(ShopItem.price) ||
+			ShopItem.price < 0
+		) {
+			await interaction.reply({
+				content:
+					'This shop item is currently unavailable due to invalid item configuration.',
+				ephemeral: true,
+			});
+
+			return;
+		}
+
+		// Shop Item exists, check user balance and compare.
+
+		if (dbUser.balance < ShopItem.price) {
+			// ERROR: Insufficient balance to purchase!
+
+			await interaction.reply({
+				content: `You have insufficient balance to purchase this item.\nYou have ${
+					dbUser.balance
+				} balance, which is ${
+					ShopItem.price - dbUser.balance
+				} short to buy ${ShopItem.name} (${ShopItem.price})!`,
+				ephemeral: true,
+			});
+
+			return;
+		}
+
+		// Sufficient balance, process the transaction.
+
+		const oldBalance = dbUser.balance;
+		dbUser.balance = dbUser.balance - ShopItem.price;
+		const currentQty = Object.prototype.hasOwnProperty.call(
+			dbUser.items,
+			ShopItem.name,
+		)
+			? Number(dbUser.items[ShopItem.name]) || 0
+			: 0;
+		dbUser.items[ShopItem.name] = currentQty + 1;
+
 		await manager.putUserDB(userDB, {
 			type: LogTypes.CurrencyCommandBuy,
 			initiator: interaction.user,
@@ -219,9 +248,7 @@ module.exports = {
 			)
 			.addFields({
 				name: 'Transaction Details:',
-				value: `Old Balance: ${
-					ShopItem.price + dbUser.balance
-				} ${emoji}\nNew Balance: ${dbUser.balance} ${emoji}`,
+				value: `Old Balance: ${oldBalance} ${emoji}\nNew Balance: ${dbUser.balance} ${emoji}`,
 			})
 			.setColor('Green')
 			.setTimestamp();
