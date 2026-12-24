@@ -240,9 +240,10 @@ async function logDatabaseUpdate(oldDB, newDB, logReasonData) {
  * Atomically writes a database to local storage via temp file + rename.
  * @param {string} targetPath The path of the database.
  * @param {import('../../typings').ShopDatabase | import('../../typings').UserDatabase | import('../../typings').ConfigurationFile} database A database to write.
+ * @param {{ mode?: number }} [options] Optional file write options.
  * @returns {import('../../typings').ShopDatabase | import('../../typings').UserDatabase | import('../../typings').ConfigurationFile} The database.
  */
-function writeDatabase(targetPath, database) {
+function writeDatabase(targetPath, database, options = {}) {
 	const dir = path.dirname(targetPath);
 	const tmpPath = path.join(
 		dir,
@@ -250,9 +251,22 @@ function writeDatabase(targetPath, database) {
 	);
 	try {
 		fs.mkdirSync(dir, { recursive: true });
-		fs.writeFileSync(tmpPath, JSON.stringify(database, null, 2), {
+		/** @type {fs.WriteFileOptions} */
+		const writeOptions = {
 			encoding: 'utf-8',
-		});
+			flag: 'wx',
+		};
+		if (options.mode !== undefined) {
+			writeOptions.mode = options.mode;
+		}
+		fs.writeFileSync(
+			tmpPath,
+			JSON.stringify(database, null, 2),
+			writeOptions,
+		);
+		if (options.mode !== undefined) {
+			fs.chmodSync(tmpPath, options.mode);
+		}
 		fs.renameSync(tmpPath, targetPath);
 	} catch (err) {
 		try {
@@ -312,7 +326,7 @@ async function putUserDB(userDB, logReasonData) {
  * @returns {Promise<import("../../typings").ConfigurationFile>}
  */
 async function putConfigFile(configFile) {
-	writeDatabase(configPath, configFile);
+	writeDatabase(configPath, configFile, { mode: 0o600 });
 	return configFile;
 }
 

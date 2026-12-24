@@ -100,6 +100,23 @@ module.exports = {
 				return;
 			}
 
+			const embed = new EmbedBuilder()
+				.setTitle('Pity Shop — Successful Purchase!')
+				.setDescription(
+					`You have successfully purchased **${result.item.name}** for **${result.item.price} pity points**!`,
+				)
+				.addFields({
+					name: 'Transaction Details:',
+					value: `Old Pity Points: **${result.previousPity}**\nNew Pity Points: **${result.remainingPity}**\nOwned (${result.item.name}): **${result.quantityOwned}**`,
+				})
+				.setColor('Green')
+				.setTimestamp();
+
+			// Confirm the purchase immediately before awaiting log channel I/O so slow/rate-limited logs cannot miss the 3s reply deadline.
+			await interaction.reply({
+				embeds: [embed],
+			});
+
 			try {
 				const config = manager.getConfigFile();
 				if (config.internal.log_channel_id && interaction.guild) {
@@ -130,24 +147,8 @@ module.exports = {
 					}
 				}
 			} catch {
-				// Ignore log channel errors so user purchase confirmation still sends cleanly.
+				// Ignore log channel errors since the purchase confirmation has already been sent.
 			}
-
-			const embed = new EmbedBuilder()
-				.setTitle('Pity Shop — Successful Purchase!')
-				.setDescription(
-					`You have successfully purchased **${result.item.name}** for **${result.item.price} pity points**!`,
-				)
-				.addFields({
-					name: 'Transaction Details:',
-					value: `Old Pity Points: **${result.previousPity}**\nNew Pity Points: **${result.remainingPity}**\nOwned (${result.item.name}): **${result.quantityOwned}**`,
-				})
-				.setColor('Green')
-				.setTimestamp();
-
-			await interaction.reply({
-				embeds: [embed],
-			});
 
 			return;
 		}
@@ -217,19 +218,64 @@ module.exports = {
 			return;
 		}
 
+		// Defer before saving + logging so a slow log channel cannot cause the confirmation reply to time out.
+		await interaction.deferReply();
+
+		// Re-read live DBs after deferring to prevent TOCTOU races across concurrent purchases.
+		const liveShopDB = manager.getShopDB();
+		const liveUserDB = manager.getUserDB();
+
+		let liveUser = liveUserDB.find((m) => m.user_id == interaction.user.id);
+		if (!liveUser) {
+			liveUser = new DatabaseUser(interaction.user.id);
+			liveUserDB.push(liveUser);
+		}
+		if (
+			!liveUser.items ||
+			typeof liveUser.items !== 'object' ||
+			Array.isArray(liveUser.items)
+		) {
+			liveUser.items = {};
+		}
+
+		const liveShopItem = liveShopDB.find((item) => item.name == item_name);
+		if (
+			!liveShopItem ||
+			FORBIDDEN_KEYS.has(liveShopItem.name) ||
+			!Number.isSafeInteger(liveShopItem.price) ||
+			liveShopItem.price < 0
+		) {
+			await interaction.editReply({
+				content:
+					'This shop item is currently unavailable. Please try again.',
+			});
+			return;
+		}
+
+		if (liveUser.balance < liveShopItem.price) {
+			await interaction.editReply({
+				content: `You have insufficient balance to purchase this item.\nYou have ${
+					liveUser.balance
+				} balance, which is ${
+					liveShopItem.price - liveUser.balance
+				} short to buy ${liveShopItem.name} (${liveShopItem.price})!`,
+			});
+			return;
+		}
+
 		// Sufficient balance, process the transaction.
 
-		const oldBalance = dbUser.balance;
-		dbUser.balance = dbUser.balance - ShopItem.price;
+		const oldBalance = liveUser.balance;
+		liveUser.balance = liveUser.balance - liveShopItem.price;
 		const currentQty = Object.prototype.hasOwnProperty.call(
-			dbUser.items,
-			ShopItem.name,
+			liveUser.items,
+			liveShopItem.name,
 		)
-			? Number(dbUser.items[ShopItem.name]) || 0
+			? Number(liveUser.items[liveShopItem.name]) || 0
 			: 0;
-		dbUser.items[ShopItem.name] = currentQty + 1;
+		liveUser.items[liveShopItem.name] = currentQty + 1;
 
-		await manager.putUserDB(userDB, {
+		await manager.putUserDB(liveUserDB, {
 			type: LogTypes.CurrencyCommandBuy,
 			initiator: interaction.user,
 		});
@@ -244,16 +290,16 @@ module.exports = {
 		const embed = new EmbedBuilder()
 			.setTitle(`Successful Purchase!`)
 			.setDescription(
-				`You have successfully purchased ${ShopItem.name} for **${ShopItem.price} ${emoji} ${name}**!`,
+				`You have successfully purchased ${liveShopItem.name} for **${liveShopItem.price} ${emoji} ${name}**!`,
 			)
 			.addFields({
 				name: 'Transaction Details:',
-				value: `Old Balance: ${oldBalance} ${emoji}\nNew Balance: ${dbUser.balance} ${emoji}`,
+				value: `Old Balance: ${oldBalance} ${emoji}\nNew Balance: ${liveUser.balance} ${emoji}`,
 			})
 			.setColor('Green')
 			.setTimestamp();
 
-		await interaction.reply({
+		await interaction.editReply({
 			embeds: [embed],
 		});
 

@@ -166,6 +166,12 @@ module.exports = {
 			closeButton,
 		);
 
+		const disabledRow = new ActionRowBuilder().addComponents(
+			ButtonBuilder.from(joinButton).setDisabled(true),
+			ButtonBuilder.from(leaveButton).setDisabled(true),
+			ButtonBuilder.from(closeButton).setDisabled(true),
+		);
+
 		const response = await interaction.reply({
 			embeds: [buildEmbed(false)],
 			components: [row],
@@ -176,6 +182,10 @@ module.exports = {
 			componentType: ComponentType.Button,
 			time: durationMs,
 		});
+
+		let isClosed = false;
+		/** @type {Set<Promise<unknown>>} */
+		const pendingOperations = new Set();
 
 		collector.on('collect', async (buttonInteraction) => {
 			try {
@@ -191,75 +201,96 @@ module.exports = {
 						});
 					}
 
+					if (isClosed) {
+						return await buttonInteraction.deferUpdate();
+					}
+
+					isClosed = true;
 					await buttonInteraction.deferUpdate();
 					collector.stop('closed');
 					return;
 				}
 
-				/** @type {import('discord.js').GuildMember} */
-				const member = buttonInteraction.member;
-
-				if (buttonInteraction.customId === 'event_checkin_join') {
-					if (participants.has(userId)) {
-						return await buttonInteraction.reply({
-							content:
-								'-# You are already checked in for this event!',
-							ephemeral: true,
-						});
-					}
-
-					if (
-						maxParticipants &&
-						participants.size >= maxParticipants
-					) {
-						return await buttonInteraction.reply({
-							content: `-# This event is full (**${maxParticipants}/${maxParticipants}** participants).`,
-							ephemeral: true,
-						});
-					}
-
-					// Reserve slot before awaiting Discord API to prevent concurrent cap bypass.
-					participants.add(userId);
-					try {
-						await member.roles.add(role);
-					} catch {
-						participants.delete(userId);
-						return await buttonInteraction.reply({
-							content: `-# Failed to assign <@&${role.id}>. Please check the bot's role permissions and hierarchy.`,
-							ephemeral: true,
-						});
-					}
-
-					return await buttonInteraction.update({
-						embeds: [buildEmbed(false)],
-						components: [row],
+				if (isClosed) {
+					return await buttonInteraction.reply({
+						content: '-# Check-in is already closed.',
+						ephemeral: true,
 					});
 				}
 
-				if (buttonInteraction.customId === 'event_checkin_leave') {
-					if (!participants.has(userId)) {
-						return await buttonInteraction.reply({
-							content:
-								'-# You are not checked in for this event.',
-							ephemeral: true,
-						});
-					}
+				/** @type {import('discord.js').GuildMember} */
+				const member = buttonInteraction.member;
 
-					participants.delete(userId);
-					try {
-						await member.roles.remove(role);
-					} catch {
+				const operation = (async () => {
+					if (buttonInteraction.customId === 'event_checkin_join') {
+						if (participants.has(userId)) {
+							return await buttonInteraction.reply({
+								content:
+									'-# You are already checked in for this event!',
+								ephemeral: true,
+							});
+						}
+
+						if (
+							maxParticipants &&
+							participants.size >= maxParticipants
+						) {
+							return await buttonInteraction.reply({
+								content: `-# This event is full (**${maxParticipants}/${maxParticipants}** participants).`,
+								ephemeral: true,
+							});
+						}
+
+						// Reserve slot before awaiting Discord API to prevent concurrent cap bypass.
 						participants.add(userId);
-						return await buttonInteraction.reply({
-							content: `-# Failed to remove <@&${role.id}>. Please check the bot's role permissions and hierarchy.`,
-							ephemeral: true,
+						try {
+							await member.roles.add(role);
+						} catch {
+							participants.delete(userId);
+							return await buttonInteraction.reply({
+								content: `-# Failed to assign <@&${role.id}>. Please check the bot's role permissions and hierarchy.`,
+								ephemeral: true,
+							});
+						}
+
+						return await buttonInteraction.update({
+							embeds: [buildEmbed(isClosed)],
+							components: [isClosed ? disabledRow : row],
 						});
 					}
 
-					return await buttonInteraction.update({
-						embeds: [buildEmbed(false)],
-						components: [row],
-					});
+					if (buttonInteraction.customId === 'event_checkin_leave') {
+						if (!participants.has(userId)) {
+							return await buttonInteraction.reply({
+								content:
+									'-# You are not checked in for this event.',
+								ephemeral: true,
+							});
+						}
+
+						participants.delete(userId);
+						try {
+							await member.roles.remove(role);
+						} catch {
+							participants.add(userId);
+							return await buttonInteraction.reply({
+								content: `-# Failed to remove <@&${role.id}>. Please check the bot's role permissions and hierarchy.`,
+								ephemeral: true,
+							});
+						}
+
+						return await buttonInteraction.update({
+							embeds: [buildEmbed(isClosed)],
+							components: [isClosed ? disabledRow : row],
+						});
+					}
+				})();
+
+				pendingOperations.add(operation);
+				try {
+					await operation;
+				} finally {
+					pendingOperations.delete(operation);
 				}
 			} catch {
 				// Ignore transient interaction errors
@@ -267,11 +298,7 @@ module.exports = {
 		});
 
 		collector.on('end', async () => {
-			const disabledRow = new ActionRowBuilder().addComponents(
-				ButtonBuilder.from(joinButton).setDisabled(true),
-				ButtonBuilder.from(leaveButton).setDisabled(true),
-				ButtonBuilder.from(closeButton).setDisabled(true),
-			);
+			isClosed = true;
 
 			// Use response.edit (bot token) instead of interaction.editReply (15-min token limit).
 			await response
@@ -280,6 +307,17 @@ module.exports = {
 					components: [disabledRow],
 				})
 				.catch(() => null);
+
+			// If any join/leave updates were still in flight when check-in closed, ensure the closed panel wins.
+			if (pendingOperations.size > 0) {
+				await Promise.allSettled(Array.from(pendingOperations));
+				await response
+					.edit({
+						embeds: [buildEmbed(true)],
+						components: [disabledRow],
+					})
+					.catch(() => null);
+			}
 		});
 	},
 };
