@@ -12,7 +12,8 @@ const { Logger } = require('leekslazylogger');
 const log = new Logger({ keepSilent: true });
 
 const fs = require('fs');
-const util = require('util');
+const path = require('path');
+const crypto = require('crypto');
 const Discord = require('discord.js');
 const client = require('../../functions/client');
 const objectComparer = require('../get/object-comparer');
@@ -20,6 +21,17 @@ const objectComparer = require('../get/object-comparer');
 const shopPath = './database/shop.json';
 const userPath = './database/users.json';
 const configPath = './config.json';
+
+/**
+ * Truncates a string to fit within Discord embed field limits.
+ * @param {unknown} value
+ * @param {number} maxLen
+ * @returns {string}
+ */
+function safeFieldStr(value, maxLen = 480) {
+	const str = value === undefined ? 'undefined' : String(value);
+	return str.length > maxLen ? `${str.slice(0, maxLen - 3)}...` : str;
+}
 
 /**
  * Method to fetch the live shop database.
@@ -129,96 +141,141 @@ function getConfigFile() {
  * @param {import('../../typings').LogReasonData} logReasonData The data for this logging.
  */
 async function logDatabaseUpdate(oldDB, newDB, logReasonData) {
-	// Import config, we will need it.
-	const config = getConfigFile();
+	try {
+		// Import config, we will need it.
+		const config = getConfigFile();
 
-	// We will log this update only if logging is enabled.
+		// We will log this update only if logging is enabled.
 
-	if (!config.internal.log_channel_id) return;
+		if (!config.internal.log_channel_id) return;
 
-	// We will check validity of log channel ID.
+		// We will check validity of log channel ID.
 
-	const guild = client.guilds.cache.get(config.internal.guild_id);
-	const channel = guild.channels.cache.get(config.internal.log_channel_id);
+		const guild = client.guilds.cache.get(config.internal.guild_id);
+		if (!guild) {
+			log.warn(
+				'Skipping database log: configured guild is not cached yet.',
+			);
+			return;
+		}
 
-	if (!channel) {
-		log.error(
-			'Error posting log: Log channel is invalid.\nPlease enter a correct channel ID in config.json file!\n\nAlternatively, you can disable logging completely by deleting entry of "log_channel_id" in config.json!',
+		const channel = guild.channels.cache.get(
+			config.internal.log_channel_id,
 		);
-		return process.exit(1);
-	}
 
-	if (channel.type !== Discord.ChannelType.GuildText) {
-		log.error(
-			'Error posting log: Log channel is not a text channel.\nPlease enter a valid text channel ID in config.json file!\n\nAlternatively, you can disable logging completely by deleting entry of "log_channel_id" in config.json!',
-		);
-		return process.exit(1);
-	}
+		if (!channel) {
+			log.error(
+				'Error posting log: Log channel is invalid.\nPlease enter a correct channel ID in config.json file!\n\nAlternatively, you can disable logging completely by deleting entry of "log_channel_id" in config.json!',
+			);
+			return;
+		}
 
-	const changes = objectComparer(oldDB, newDB, logReasonData.compareType);
+		if (channel.type !== Discord.ChannelType.GuildText) {
+			log.error(
+				'Error posting log: Log channel is not a text channel.\nPlease enter a valid text channel ID in config.json file!\n\nAlternatively, you can disable logging completely by deleting entry of "log_channel_id" in config.json!',
+			);
+			return;
+		}
 
-	if (changes == []) return;
+		const changes = objectComparer(oldDB, newDB, logReasonData.compareType);
 
-	// Log embed creation.
+		if (changes.length === 0) return;
 
-	const logEmbed = new Discord.EmbedBuilder()
-		.setAuthor({
-			name: `${logReasonData.initiator
+		// Log embed creation.
+
+		const authorOptions = {
+			name: logReasonData.initiator
 				? logReasonData.initiator.username
-				: 'System'
-				}`,
-			iconURL: `${logReasonData.initiator
-				? logReasonData.initiator.avatarURL()
-				: 'https://cloud.namanvrati.cf/favicon.png'
-				}`,
-		})
-		.setTitle(`${logReasonData.type}`)
-		.setColor('Random')
-		.setFooter({
-			text: `Powered by NamVr Chat Economy`,
-		})
-		.setTimestamp();
+				: 'System',
+		};
+		const avatarUrl = logReasonData.initiator
+			? logReasonData.initiator.displayAvatarURL()
+			: 'https://cloud.namanvrati.cf/favicon.png';
+		if (avatarUrl) {
+			authorOptions.iconURL = avatarUrl;
+		}
 
-	// If there are comments, add it to description.
-	if (logReasonData.comments) {
-		logEmbed.setDescription(logReasonData.comments);
-	}
+		const logEmbed = new Discord.EmbedBuilder()
+			.setAuthor(authorOptions)
+			.setTitle(safeFieldStr(logReasonData.type, 256))
+			.setColor('Random')
+			.setFooter({
+				text: `Powered by NamVr Chat Economy`,
+			})
+			.setTimestamp();
 
-	// Add fields according to examples.
-	for (const property in changes) {
-		const change = changes[property];
-		logEmbed.addFields({
-			name: `${change.property}`,
-			value: `**Now:** ${change.newValue}\n**Was:** ${change.oldValue}`,
+		// If there are comments, add it to description.
+		if (logReasonData.comments) {
+			logEmbed.setDescription(safeFieldStr(logReasonData.comments, 4096));
+		}
+
+		// Discord embeds support at most 25 fields.
+		const maxFields = changes.length > 25 ? 24 : changes.length;
+		for (let i = 0; i < maxFields; i++) {
+			const change = changes[i];
+			logEmbed.addFields({
+				name: safeFieldStr(change.property, 256),
+				value: `**Now:** ${safeFieldStr(change.newValue, 480)}\n**Was:** ${safeFieldStr(change.oldValue, 480)}`,
+			});
+		}
+
+		if (changes.length > 25) {
+			logEmbed.addFields({
+				name: 'Additional Changes',
+				value: `...and ${changes.length - 24} more change(s) omitted due to Discord embed limits.`,
+			});
+		}
+
+		await channel.send({
+			embeds: [logEmbed],
 		});
+	} catch (err) {
+		log.error('Failed to send database update log:', err);
 	}
-
-	await channel.send({
-		embeds: [logEmbed],
-	});
-	return;
 }
 
 // ********************************************************** //
 
 /**
- * Writes a database to local storage.
- * @param {string} path The path of the database.
+ * Atomically writes a database to local storage via temp file + rename.
+ * @param {string} targetPath The path of the database.
  * @param {import('../../typings').ShopDatabase | import('../../typings').UserDatabase | import('../../typings').ConfigurationFile} database A database to write.
+ * @param {{ mode?: number }} [options] Optional file write options.
  * @returns {import('../../typings').ShopDatabase | import('../../typings').UserDatabase | import('../../typings').ConfigurationFile} The database.
  */
-function writeDatabase(path, database) {
+function writeDatabase(targetPath, database, options = {}) {
+	const dir = path.dirname(targetPath);
+	const tmpPath = path.join(
+		dir,
+		`.${path.basename(targetPath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
+	);
 	try {
-		fs.writeFileSync(path, JSON.stringify(database, null, 2), {
+		fs.mkdirSync(dir, { recursive: true });
+		/** @type {fs.WriteFileOptions} */
+		const writeOptions = {
 			encoding: 'utf-8',
-		});
-	} catch (err) {
-		// IF ERROR BOT WILL BE TERMINATED!
-
-		if (err) {
-			log.error('Error writing file:', err);
-			return process.exit(1);
+			flag: 'wx',
+		};
+		if (options.mode !== undefined) {
+			writeOptions.mode = options.mode;
 		}
+		fs.writeFileSync(
+			tmpPath,
+			JSON.stringify(database, null, 2),
+			writeOptions,
+		);
+		if (options.mode !== undefined) {
+			fs.chmodSync(tmpPath, options.mode);
+		}
+		fs.renameSync(tmpPath, targetPath);
+	} catch (err) {
+		try {
+			if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+		} catch {
+			// Ignore cleanup error
+		}
+		log.error('Error writing file:', err);
+		throw err;
 	}
 	return database;
 }
@@ -230,18 +287,17 @@ function writeDatabase(path, database) {
  * @returns {Promise<import("../../typings").ShopDatabase>}
  */
 async function putShopDB(shopDB, logReasonData) {
-	// We will log this interaction, fetch live shop DB then update logs.
+	// Capture previous state and persist atomically first so a logging failure never aborts persistence.
 
 	const oldShopDB = getShopDB();
+	writeDatabase(shopPath, shopDB);
 
-	await logDatabaseUpdate(oldShopDB, shopDB, logReasonData);
-
-	// Now we will write the config to shop.json
-
-	return new Promise((resolve) => {
-		// @ts-ignore
-		resolve(writeDatabase(shopPath, shopDB));
+	await logDatabaseUpdate(oldShopDB, shopDB, {
+		...logReasonData,
+		compareType: 'shop',
 	});
+
+	return shopDB;
 }
 
 /**
@@ -251,18 +307,17 @@ async function putShopDB(shopDB, logReasonData) {
  * @returns {Promise<import("../../typings").UserDatabase>}
  */
 async function putUserDB(userDB, logReasonData) {
-	// We will log this interaction, fetch live shop DB then update logs.
+	// Capture previous state and persist atomically first so a logging failure never aborts persistence.
 
 	const oldUserDB = getUserDB();
+	writeDatabase(userPath, userDB);
 
-	await logDatabaseUpdate(oldUserDB, userDB, logReasonData);
-
-	// Now we will write the config to users.json
-
-	return new Promise((resolve) => {
-		// @ts-ignore
-		resolve(writeDatabase(userPath, userDB));
+	await logDatabaseUpdate(oldUserDB, userDB, {
+		...logReasonData,
+		compareType: 'user',
 	});
+
+	return userDB;
 }
 
 /**
@@ -271,12 +326,8 @@ async function putUserDB(userDB, logReasonData) {
  * @returns {Promise<import("../../typings").ConfigurationFile>}
  */
 async function putConfigFile(configFile) {
-	// Now we will write the config to shop.json
-
-	return new Promise((resolve) => {
-		// @ts-ignore
-		resolve(writeDatabase(configPath, configFile));
-	});
+	writeDatabase(configPath, configFile, { mode: 0o600 });
+	return configFile;
 }
 
 /**

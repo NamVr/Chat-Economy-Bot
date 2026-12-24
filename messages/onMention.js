@@ -4,12 +4,7 @@
  * @since 2.0.0
  */
 
-/**
- * @type {import('../typings').ConfigurationFile} Config File.
- */
-const config = require('../config.json');
-const { settings } = config;
-const { prefix } = settings;
+const manager = require('../functions/database');
 
 module.exports = {
 	/**
@@ -19,6 +14,7 @@ module.exports = {
 	 */
 
 	async execute(message) {
+		const { prefix } = manager.getConfigFile().settings;
 		return message.channel.send(
 			`Hi ${message.author}! My prefix is \`${prefix}\`, get help by \`${prefix}help\``,
 		);

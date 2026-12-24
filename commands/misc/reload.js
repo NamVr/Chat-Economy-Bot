@@ -63,11 +63,18 @@ module.exports = {
 				.includes(`${command.name}.js`),
 		);
 
+		if (!folderName) {
+			return message.channel.send({
+				content: `Could not locate source file for command \`${command.name}\`!`,
+			});
+		}
+
 		// Deletes current cache of that specified command.
 
-		delete require.cache[
-			require.resolve(`../${folderName}/${command.name}.js`)
-		];
+		const resolvedPath = require.resolve(
+			`../${folderName}/${command.name}.js`,
+		);
+		delete require.cache[resolvedPath];
 
 		// Tries Registering command again with new code.
 
@@ -77,7 +84,7 @@ module.exports = {
 			 * @description The new command (code fetch)
 			 */
 
-			const newCommand = require(`../${folderName}/${command.name}.js`);
+			const newCommand = require(resolvedPath);
 
 			// Now registers the command in commands Collection. If it fails, the catch block will be executed.
 			message.client.commands.set(newCommand.name, newCommand);

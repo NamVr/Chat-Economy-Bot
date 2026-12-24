@@ -155,24 +155,74 @@ module.exports = {
 		const subCommand = options.getSubcommand();
 		const subCommandGroup = options.getSubcommandGroup(false);
 
+		const ALLOWED_SETTINGS = new Set([
+			'prefix',
+			'heat_max',
+			'heat_per_msg',
+			'cooldown',
+			'chat_channel',
+			'bot_channel',
+		]);
+		const ALLOWED_CURRENCY = new Set(['name', 'emoji']);
+
 		// Find the value of the sub-command executed.
 
 		let value;
 
-		if (subCommandGroup && subCommandGroup == 'currency')
+		if (subCommandGroup && subCommandGroup == 'currency') {
+			if (!ALLOWED_CURRENCY.has(subCommand)) {
+				await interaction.reply({
+					content: 'Invalid currency setting.',
+					ephemeral: true,
+				});
+				return;
+			}
 			value = options.getString('value', true).trim();
+			if (!value || value.length > 64) {
+				await interaction.reply({
+					content: `Value for \`${subCommand}\` must be 1–64 characters.`,
+					ephemeral: true,
+				});
+				return;
+			}
+		} else {
+			if (!ALLOWED_SETTINGS.has(subCommand)) {
+				await interaction.reply({
+					content: 'Invalid setting.',
+					ephemeral: true,
+				});
+				return;
+			}
 
-		if (subCommand == 'cooldown')
-			value = options.getInteger('value', true) * 1000;
+			if (subCommand == 'cooldown')
+				value = options.getInteger('value', true) * 1000;
 
-		if (subCommand == 'prefix')
-			value = options.getString('value', true).trim();
+			if (subCommand == 'prefix') {
+				value = options.getString('value', true).trim();
+				if (!value || value.length > 10) {
+					await interaction.reply({
+						content:
+							'Prefix must be 1–10 non-whitespace characters.',
+						ephemeral: true,
+					});
+					return;
+				}
+			}
 
-		if (subCommand == 'heat_per_msg' || subCommand == 'heat_max')
-			value = options.getInteger('value');
+			if (subCommand == 'heat_per_msg' || subCommand == 'heat_max')
+				value = options.getInteger('value', true);
 
-		if (subCommand == 'bot_channel' || subCommand == 'chat_channel')
-			value = options.getChannel('value')?.id;
+			if (subCommand == 'bot_channel' || subCommand == 'chat_channel') {
+				value = options.getChannel('value', true)?.id;
+				if (!value) {
+					await interaction.reply({
+						content: 'Invalid channel selected.',
+						ephemeral: true,
+					});
+					return;
+				}
+			}
+		}
 
 		const config = manager.getConfigFile();
 

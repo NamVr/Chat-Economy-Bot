@@ -43,7 +43,7 @@ module.exports = {
 				.addIntegerOption((option) =>
 					option
 						.setName('amount')
-						.setMinValue(0)
+						.setMinValue(1)
 						.setDescription('The amount of currency to be added.')
 						.setRequired(true),
 				),
@@ -63,7 +63,7 @@ module.exports = {
 				.addIntegerOption((option) =>
 					option
 						.setName('amount')
-						.setMinValue(0)
+						.setMinValue(1)
 						.setDescription('The amount of currency to be removed.')
 						.setRequired(true),
 				),
@@ -88,6 +88,14 @@ module.exports = {
 		 */
 		let amount = options.getInteger('amount', true);
 
+		if (!Number.isSafeInteger(amount) || amount <= 0) {
+			await interaction.reply({
+				content: 'Amount must be a positive whole number.',
+				ephemeral: true,
+			});
+			return;
+		}
+
 		/**
 		 * The user to which currency will be added/removed.
 		 */
@@ -100,11 +108,6 @@ module.exports = {
 		if (!dbUser) {
 			dbUser = new DatabaseUser(user.id);
 			userDB.push(dbUser);
-
-			await manager.putUserDB(userDB, {
-				type: LogTypes.SystemUpdate,
-				comments: 'System created the database user.',
-			});
 		}
 
 		/**

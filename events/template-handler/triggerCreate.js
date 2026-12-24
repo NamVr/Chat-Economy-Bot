@@ -23,46 +23,40 @@ module.exports = {
 	 */
 
 	async execute(message) {
+		// Checks if the trigger author is a bot.
+
+		if (message.author.bot) return;
+
 		/**
 		 * @type {String[]}
-		 * @description The Message Content of the received message seperated by spaces (' ') in an array, this excludes prefix and command/alias itself.
+		 * @description The Message Content of the received message seperated by spaces (' ') in an array.
 		 */
 
 		const args = message.content.split(/ +/);
 
-		// Checks if the trigger author is a bot. Comment this line if you want to reply to bots as well.
+		// Check all triggers and stop after the first matching trigger executes.
 
-		if (message.author.bot) return;
+		for (const trigger of message.client.triggers.values()) {
+			if (!Array.isArray(trigger.name)) continue;
 
-		// Checking ALL triggers using every function and breaking out if a trigger was found.
+			const matched = trigger.name.some((name) =>
+				message.content.includes(name),
+			);
 
-		/** @type {Number} */
-		let check;
-
-		message.client.triggers.every((trigger) => {
-			if (check == 1) return false;
-			trigger.name.every(async (name) => {
-				if (check == 1) return false;
-
-				// If validated, it will try to execute the trigger.
-
-				if (message.content.includes(name)) {
-					try {
-						trigger.execute(message, args);
-					} catch (error) {
-						// If checks fail, reply back!
-
-						log.error(error);
-						message.reply({
+			if (matched) {
+				try {
+					await trigger.execute(message, args);
+				} catch (error) {
+					log.error(error);
+					await message
+						.reply({
 							content:
-								'there was an error trying to execute that trigger!',
-						});
-					}
-
-					check = 1;
-					return false;
+								'There was an error trying to execute that trigger!',
+						})
+						.catch(() => null);
 				}
-			});
-		});
+				return;
+			}
+		}
 	},
 };

@@ -29,12 +29,20 @@ module.exports = {
 	async execute(client) {
 		// Database Verification - on each restart!
 
-		require('../../functions/database/verify')();
+		try {
+			await require('../../functions/database/verify')();
+		} catch (err) {
+			log.error('Database verification failed:', err);
+		}
 
 		// Load all guild members.
 
-		const guild = await client.guilds.fetch(config.internal.guild_id);
-		await guild.members.fetch();
+		try {
+			const guild = await client.guilds.fetch(config.internal.guild_id);
+			await guild.members.fetch();
+		} catch (err) {
+			log.error('Failed to fetch configured guild or members:', err);
+		}
 
 		// Application Startup Success Message.
 

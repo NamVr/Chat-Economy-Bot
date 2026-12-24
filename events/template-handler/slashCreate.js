@@ -28,24 +28,24 @@ module.exports = {
 	 */
 
 	async execute(interaction) {
+		// Checks if the interaction is a slash command BEFORE reading config/DB from disk.
+
+		if (!interaction.isChatInputCommand()) return;
+
 		// Deconstructed client from interaction object.
 
 		const { client } = interaction;
-
-		// Fetch the live configuration file (config.json) & User Database.
-
-		const config = manager.getConfigFile();
-		const userDB = manager.getUserDB();
-
-		// Checks if the interaction is a command (to prevent weird bugs)
-
-		if (!interaction.isCommand()) return;
 
 		const command = client.slashCommands.get(interaction.commandName);
 
 		// If the interaction is not a command in cache.
 
 		if (!command) return;
+
+		// Fetch the live configuration file (config.json) & User Database.
+
+		const config = manager.getConfigFile();
+		const userDB = manager.getUserDB();
 
 		// If the command is an owner only command.
 
@@ -100,9 +100,9 @@ module.exports = {
 
 		const now = Date.now();
 		const timestamps = cooldowns.get(command.data.name);
-		const cooldownAmount = (command.cooldown || 3) * 1000;
+		const cooldownAmount = (command.cooldown ?? 3) * 1000;
 
-		if (timestamps.has(interaction.user.id)) {
+		if (cooldownAmount > 0 && timestamps.has(interaction.user.id)) {
 			const expirationTime =
 				timestamps.get(interaction.user.id) + cooldownAmount;
 
@@ -120,15 +120,18 @@ module.exports = {
 								}:R>.`,
 							),
 					],
+					ephemeral: true,
 				});
 			}
 		}
 
-		timestamps.set(interaction.user.id, now);
-		setTimeout(
-			() => timestamps.delete(interaction.user.id),
-			cooldownAmount,
-		);
+		if (cooldownAmount > 0) {
+			timestamps.set(interaction.user.id, now);
+			setTimeout(
+				() => timestamps.delete(interaction.user.id),
+				cooldownAmount,
+			);
+		}
 
 		// Check if the user is registered or not, and register if possible.
 
@@ -153,10 +156,15 @@ module.exports = {
 			await command.execute(interaction);
 		} catch (err) {
 			log.error(err);
-			await interaction.reply({
+			const errorPayload = {
 				content: 'There was an issue while executing that command!',
 				ephemeral: true,
-			});
+			};
+			if (interaction.replied || interaction.deferred) {
+				await interaction.followUp(errorPayload).catch(() => null);
+			} else {
+				await interaction.reply(errorPayload).catch(() => null);
+			}
 		}
 	},
 };

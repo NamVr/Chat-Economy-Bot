@@ -18,6 +18,7 @@ const { SlashCommandBuilder } = require('discord.js');
 
 const manager = require('../../../functions/database');
 const { DatabaseUser } = require('../../../functions/database/create');
+const { getEventsDB } = require('../../../functions/database/events');
 
 /**
  * @type {import('../../../typings').SlashInteractionCommand}
@@ -59,11 +60,23 @@ module.exports = {
 		const config_currency = manager.getConfigFile().settings.currency;
 		const { emoji } = config_currency;
 
+		// Fetch user's pity points from the events database.
+
+		const eventsDB = getEventsDB();
+		const pityPoints = Object.prototype.hasOwnProperty.call(
+			eventsDB.users,
+			user.id,
+		)
+			? eventsDB.users[user.id]?.pity_points || 0
+			: 0;
+
 		// Make a stylish embed result!
 
 		const embed = new EmbedBuilder()
 			.setTitle(`${user.username}'s balance`)
-			.setDescription(`**__Bank:__ ${dbUser.balance} ${emoji}**`)
+			.setDescription(
+				`**__Bank:__ ${dbUser.balance} ${emoji}**\n**__Pity Points:__ ${pityPoints}**`,
+			)
 			.setColor('Random')
 			.setTimestamp();
 

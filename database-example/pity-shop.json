@@ -1,0 +1,22 @@
+[
+	{
+		"name": "$3 Credit",
+		"price": 160,
+		"description": "Redeem for $3 Credit!"
+	},
+	{
+		"name": "$5 Credit",
+		"price": 265,
+		"description": "Redeem for $5 Credit!"
+	},
+	{
+		"name": "$10 Credit",
+		"price": 530,
+		"description": "Redeem for $10 Credit!"
+	},
+	{
+		"name": "$20 Credit",
+		"price": 1060,
+		"description": "Redeem for $20 Credit!"
+	}
+]

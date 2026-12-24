@@ -22,7 +22,7 @@ const Discord = require('discord.js');
 // Main cron job application starts here.
 
 module.exports = {
-	name: 'ready',
+	name: Discord.Events.ClientReady,
 	once: true,
 
 	/**
@@ -31,101 +31,115 @@ module.exports = {
 	 */
 
 	execute(client) {
-		setInterval(() => {
-			let heat = client.economy.heat;
+		let runningEvent = false;
+		const intervalMs =
+			Number.isFinite(cooldown) && cooldown >= 5000 ? cooldown : 30000;
 
-			// Get config file.
-			const config = manager.getConfigFile();
+		setInterval(async () => {
+			if (runningEvent) return;
 
-			// Check if heat has reached it's limit!
+			try {
+				let heat = client.economy.heat;
 
-			if (heat >= config.settings.heat_max) {
-				// Heat Event Activated!
+				// Get config file.
+				const config = manager.getConfigFile();
 
-				// Finds a random event.
+				// Check if heat has reached its limit!
 
-				const chat_triggers = fs.readdirSync('./chat-triggers');
+				if (heat >= config.settings.heat_max) {
+					// Finds a random enabled event.
 
-				/**
-				 * @type {Discord.Collection<string, import("../../typings").ChatTriggerEvent>}
-				 */
-				const modules = new Discord.Collection();
+					const chat_triggers = fs
+						.readdirSync('./chat-triggers')
+						.filter((file) => file.endsWith('.js'));
 
-				/**
-				 * Enabled modules collection.
-				 * @type {Discord.Collection<string, import("../../typings").ChatTriggerEvent>}
-				 */
-				const enabledModules = new Discord.Collection();
+					/**
+					 * @type {Discord.Collection<string, import("../../typings").ChatTriggerEvent>}
+					 */
+					const modules = new Discord.Collection();
 
-				// Loop through all files and store commands in commands collection.
+					/**
+					 * Enabled modules collection.
+					 * @type {Discord.Collection<string, import("../../typings").ChatTriggerEvent>}
+					 */
+					const enabledModules = new Discord.Collection();
 
-				for (const trigger of chat_triggers) {
-					const module = require(`../../chat-triggers/${trigger}`);
-					modules.set(module.name, module);
-				}
+					for (const trigger of chat_triggers) {
+						const mod = require(`../../chat-triggers/${trigger}`);
+						modules.set(mod.name, mod);
+					}
 
-				// Filter only enabled modules (from config.json).
+					// Filter only enabled modules (from config.json).
 
-				modules.forEach((module) => {
-					if (config.modules[module.alias])
-						enabledModules.set(module.name, module);
-				});
+					modules.forEach((mod) => {
+						if (config.modules[mod.alias])
+							enabledModules.set(mod.name, mod);
+					});
 
-				// Fetch the random event & execute the event.
-
-				const event = enabledModules.random();
-
-				// Find the Heat Channel.
-
-				let channel = client.channels.cache.get(
-					config.settings.chat_channel,
-				);
-
-				// Check if your input channel is a Text-Based Channel.
-
-				if (!channel) {
-					log.critical(
-						`${config.settings.chat_channel} does NOT belong to ANY Channel!`,
-					);
-					log.error(
-						'Please fix your configuration file with a correct Heat Channel ID.',
-					);
-					process.exit(1);
-				}
-
-				if (
-					channel.type != Discord.ChannelType.GuildText &&
-					channel.type != Discord.ChannelType.DM
-				) {
-					log.critical(`${channel.name} is NOT a Text Channel!`);
-					log.error(
-						'Please fix your configuration file (config.json) and setup the correct Heat Channel ID.',
-					);
-					process.exit(1);
-				}
-
-				// Fetch the Latest Message & Execute the random event.
-
-				channel.messages.fetch({ limit: 1 }).then((messages) => {
-					let message = messages.first();
-
-					// Check if there's no existing message (Purge?)
-
-					if (!message) {
+					if (enabledModules.size === 0) {
+						client.economy.heat = 0;
 						return;
 					}
-					// @ts-ignore
-					event.execute(message);
-				});
 
-				// Set new heat to zero.
+					// Fetch the random event & execute the event.
 
-				heat = 0;
+					const event = enabledModules.random();
+					if (!event) return;
 
-				// Save the configuration.
+					// Find the Heat Channel.
 
-				client.economy.heat = heat;
+					let channel = client.channels.cache.get(
+						config.settings.chat_channel,
+					);
+
+					// Check if your input channel is a Text-Based Channel.
+
+					if (!channel) {
+						log.error(
+							`${config.settings.chat_channel} does NOT belong to any cached channel! Skipping chat event.`,
+						);
+						return;
+					}
+
+					if (
+						channel.type != Discord.ChannelType.GuildText &&
+						channel.type != Discord.ChannelType.DM
+					) {
+						log.error(
+							`${channel.name} is NOT a Text Channel! Skipping chat event.`,
+						);
+						return;
+					}
+
+					// Reset heat before running event so rapid ticks cannot duplicate it.
+					client.economy.heat = 0;
+					runningEvent = true;
+
+					try {
+						const messages = await channel.messages.fetch({
+							limit: 1,
+						});
+						const message = messages.first();
+
+						if (!message) {
+							return;
+						}
+
+						// @ts-ignore
+						await event.execute(message);
+					} catch (err) {
+						log.error(
+							`Chat event (${event.name}) failed to execute:`,
+							err,
+						);
+					} finally {
+						runningEvent = false;
+					}
+				}
+			} catch (err) {
+				log.error('Error in economy cronJob tick:', err);
+				runningEvent = false;
 			}
-		}, cooldown);
+		}, intervalMs);
 	},
 };

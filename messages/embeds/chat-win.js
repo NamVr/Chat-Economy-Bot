@@ -7,7 +7,6 @@
 
 const { EmbedBuilder, User } = require('discord.js');
 const manager = require('../../functions/database');
-const { name, emoji } = manager.getConfigFile().settings.currency;
 
 /**
  * Returns Chat-Event Win Message Embed.
@@ -18,6 +17,8 @@ const { name, emoji } = manager.getConfigFile().settings.currency;
  */
 
 const ChatWin = (user, game, amount) => {
+	const { name, emoji } = manager.getConfigFile().settings.currency;
+
 	// Create the ChatWin embed.
 
 	const embed = new EmbedBuilder()

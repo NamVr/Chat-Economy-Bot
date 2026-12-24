@@ -5,7 +5,7 @@
  * @version 3.1.0
  */
 
-const { Client } = require('discord.js');
+const { Client, GatewayIntentBits } = require('discord.js');
 
 /**
  * From v13, specifying the intents is compulsory.
@@ -15,7 +15,15 @@ const { Client } = require('discord.js');
 // @ts-ignore
 const client = new Client({
 	// Please add all intents you need, more detailed information @ https://ziad87.net/intents/
-	intents: 45571,
+	intents: [
+		GatewayIntentBits.Guilds,
+		GatewayIntentBits.GuildMembers,
+		GatewayIntentBits.GuildVoiceStates,
+		GatewayIntentBits.GuildMessages,
+		GatewayIntentBits.DirectMessages,
+		GatewayIntentBits.DirectMessageReactions,
+		GatewayIntentBits.MessageContent,
+	],
 });
 
 // Export client for use anywhere in project.

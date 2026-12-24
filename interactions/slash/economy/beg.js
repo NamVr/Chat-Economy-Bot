@@ -12,6 +12,7 @@ const { SlashCommandBuilder } = require('discord.js');
 
 const random = require('../../../functions/get/random-number');
 const manager = require('../../../functions/database');
+const { DatabaseUser } = require('../../../functions/database/create');
 const begStrings = require('../../../messages/strings/beg.json');
 const { LogTypes } = require('../../../functions/constants');
 
@@ -46,7 +47,9 @@ module.exports = {
 		} else {
 			// Negative :(
 
-			amount = random(begConfig.negative_min, begConfig.negative_max);
+			amount = -Math.abs(
+				random(begConfig.negative_min, begConfig.negative_max),
+			);
 			string =
 				begStrings.negative[random(0, begStrings.negative.length - 1)];
 		}
@@ -55,7 +58,22 @@ module.exports = {
 
 		const userDB = manager.getUserDB();
 
-		const user = userDB.find((f) => f.user_id == interaction.user.id);
+		let user = userDB.find((f) => f.user_id == interaction.user.id);
+		if (!user) {
+			user = new DatabaseUser(interaction.user.id);
+			userDB.push(user);
+		}
+
+		// Update the user in the user database (floor balance at 0).
+
+		const oldBalance = user.balance;
+		user.balance = Math.max(0, user.balance + amount);
+		const actualDelta = user.balance - oldBalance;
+
+		await manager.putUserDB(userDB, {
+			type: LogTypes.EconomyCommandBeg,
+			initiator: interaction.user,
+		});
 
 		// Display the results.
 
@@ -71,24 +89,12 @@ module.exports = {
 					'{{amount}}',
 					amount > 0
 						? `${amount} ${currency.name}`
-						: `${-amount} ${currency.name}`,
+						: `${Math.abs(actualDelta)} ${currency.name}`,
 				),
 			);
 
 		await interaction.reply({
 			embeds: [embed],
-		});
-
-		// Update the user in the user database.
-
-		user.balance += amount;
-
-		userDB.indexOf(user) != -1
-			? (userDB[userDB.indexOf(user)] = user)
-			: userDB.push(user);
-		await manager.putUserDB(userDB, {
-			type: LogTypes.EconomyCommandBeg,
-			initiator: interaction.user,
 		});
 
 		// The job is done!

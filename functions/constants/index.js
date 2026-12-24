@@ -21,7 +21,6 @@ const LogTypes = {
 	CurrencyCommandTransfer: 'Command [Currency]: Transfer',
 	EconomyCommandBeg: 'Command [Economy]: Beg',
 	EconomyCommandSearch: 'Command [Economy]: Search',
-	EconomyCommandSlots: 'Command [Economy]: Slots',
 	EconomyCommandWork: 'Command [Economy]: Work',
 };
 

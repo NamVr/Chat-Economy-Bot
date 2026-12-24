@@ -12,6 +12,7 @@ const { SlashCommandBuilder } = require('discord.js');
 
 const random = require('../../../functions/get/random-number');
 const manager = require('../../../functions/database');
+const { DatabaseUser } = require('../../../functions/database/create');
 const arrayShuffler = require('../../../functions/get/array-shuffler');
 const searchStrings = require('../../../messages/strings/search.json');
 const { LogTypes } = require('../../../functions/constants');
@@ -35,12 +36,6 @@ module.exports = {
 		const currency = config.settings.currency;
 		const searchConfig = config.commands.search;
 
-		// Get the user from the database.
-
-		const userDB = manager.getUserDB();
-
-		const user = userDB.find((f) => f.user_id == interaction.user.id);
-
 		// Create a probability of win/loss by 90/10%.
 
 		let amount = 0;
@@ -55,19 +50,18 @@ module.exports = {
 		} else {
 			// Negative :(
 
-			amount = -random(
-				searchConfig.negative_min,
-				searchConfig.negative_max,
+			amount = -Math.abs(
+				random(searchConfig.negative_min, searchConfig.negative_max),
 			);
 		}
 
-		// Create Message & Get 3 random strings.
+		// Create Message & Get 3 random strings (shuffle a copy so module cache isn't mutated).
 
 		/**
 		 * @type {Array<string[]>}
 		 */
 
-		let shuffledArray = arrayShuffler(searchStrings).slice(0, 3);
+		let shuffledArray = arrayShuffler([...searchStrings]).slice(0, 3);
 
 		/**
 		 * @type {Discord.ButtonBuilder[]}
@@ -79,7 +73,7 @@ module.exports = {
 		 */
 		let disabledButtons = [];
 
-		for (const [index, value] of shuffledArray.entries()) {
+		for (const [index] of shuffledArray.entries()) {
 			const button = new Discord.ButtonBuilder()
 				.setCustomId(`economy_search_${shuffledArray[index][0]}`)
 				.setStyle(Discord.ButtonStyle.Primary)
@@ -110,123 +104,136 @@ module.exports = {
 		// @ts-ignore
 		const msg = await interaction.fetchReply();
 
-		// Create a button collector.
+		// Create a button collector restricted to the invoking user.
 
 		const collector = msg.createMessageComponentCollector({
 			componentType: Discord.ComponentType.Button,
+			filter: (i) => i.user.id === interaction.user.id,
+			max: 1,
 			time: 10000,
 		});
 
-		collector.on('collect', (i) => {
-			i.deferUpdate();
-			if (i.user.id === interaction.user.id) {
-				collector.stop();
-			}
+		collector.on('collect', async (i) => {
+			await i.deferUpdate().catch(() => null);
 		});
 
 		// When collector is ended.
 
-		let selected = '';
-
 		collector.on('end', async (collected) => {
-			// If no choice was selected, return.
+			try {
+				// If no choice was selected, abort without modifying balance.
 
-			if (!collected.last()) {
+				const chosenInteraction = collected.first();
+				if (!chosenInteraction) {
+					/**
+					 * @type {Discord.ActionRowBuilder<Discord.ButtonBuilder>}
+					 */
+					const expiredRow = new Discord.ActionRowBuilder();
+
+					await msg
+						.edit({
+							components: [
+								expiredRow.addComponents(disabledButtons),
+							],
+							embeds: [
+								new Discord.EmbedBuilder()
+									.setColor('Red')
+									.setDescription(
+										"You didn't select any option, search mission was aborted!",
+									),
+							],
+						})
+						.catch(() => null);
+
+					return;
+				}
+
+				const selectedId = chosenInteraction.customId;
+
+				// Find the button which is selected & highlight it.
+
+				const choosen = disabledButtons.find(
+					// @ts-ignore
+					(b) => b.data.custom_id == selectedId,
+				);
+
+				if (!choosen) return;
+
+				disabledButtons[disabledButtons.indexOf(choosen)] =
+					choosen.setStyle(Discord.ButtonStyle.Success);
+
 				/**
 				 * @type {Discord.ActionRowBuilder<Discord.ButtonBuilder>}
 				 */
-				const actionRow = new Discord.ActionRowBuilder();
+				const finalRow = new Discord.ActionRowBuilder();
 
-				await msg.edit({
-					components: [actionRow.addComponents(disabledButtons)],
-					embeds: [
-						new Discord.EmbedBuilder()
-							.setColor('Red')
-							.setDescription(
-								"You didn't selected any option, search mission was aborted!",
-							),
-					],
+				// Extract the button label directly
+				const selectedLabel = choosen.data.label;
+
+				// Re-fetch fresh userDB at completion time and floor balance at 0.
+				const userDB = manager.getUserDB();
+				let user = userDB.find(
+					(f) => f.user_id == interaction.user.id,
+				);
+				if (!user) {
+					user = new DatabaseUser(interaction.user.id);
+					userDB.push(user);
+				}
+
+				const oldBalance = user.balance;
+				user.balance = Math.max(0, user.balance + amount);
+				const actualDelta = user.balance - oldBalance;
+
+				await manager.putUserDB(userDB, {
+					type: LogTypes.EconomyCommandSearch,
+					initiator: interaction.user,
 				});
 
-				return;
+				// Display the results.
+
+				const embed = new Discord.EmbedBuilder().setTitle(
+					`${interaction.user.username} searched the ${selectedLabel}`,
+				);
+
+				if (amount > 0) {
+					// Positive Results.
+
+					embed
+						.setColor('Green')
+						.setDescription(
+							shuffledArray
+								.find((a) => a[0] == selectedLabel)[1]
+								.replace(
+									'{{amount}}',
+									`**${amount} ${currency.emoji}**`,
+								),
+						)
+						.setFooter({ text: 'May consider yourself lucky!' });
+				} else {
+					// Negative Results.
+
+					embed
+						.setColor('Red')
+						.setDescription(
+							`*The luck is not with you everytime!*\n\nYou have lost **${Math.abs(actualDelta)} ${
+								currency.name
+							}** ${currency.emoji}!`,
+						)
+						.setFooter({ text: 'You suck!' });
+				}
+
+				// Finally reply & edit the interaction.
+
+				await interaction
+					.editReply({
+						embeds: [embed],
+						components: [finalRow.addComponents(disabledButtons)],
+						content: '​',
+					})
+					.catch(() => null);
+			} catch {
+				// Ignore transient Discord API errors on collector end
 			}
-
-			selected = collected.last().customId;
-
-			// Find the button which is selected & highlight it.
-
-			const choosen = disabledButtons.find(
-				// @ts-ignore
-				(b) => b.data.custom_id == selected,
-			);
-
-			disabledButtons[disabledButtons.indexOf(choosen)] =
-				choosen.setStyle(Discord.ButtonStyle.Success);
-
-			/**
-			 * @type {Discord.ActionRowBuilder<Discord.ButtonBuilder>}
-			 */
-			const actionRow = new Discord.ActionRowBuilder();
-
-			await msg.edit({
-				components: [actionRow.addComponents(disabledButtons)],
-			});
-
-			// Extract the button label directly
-
-			selected = choosen.data.label;
-
-			// Display the results.
-
-			const embed = new Discord.EmbedBuilder().setTitle(
-				`${interaction.user.username} searched the ${selected}`,
-			);
-
-			if (amount > 0) {
-				// Postive Results.
-
-				embed
-					.setColor('Green')
-					.setDescription(
-						shuffledArray
-							.find((a) => a[0] == selected)[1]
-							.replace(
-								'{{amount}}',
-								`**${amount} ${currency.emoji}**`,
-							),
-					)
-					.setFooter({ text: 'May consider yourself lucky!' });
-			} else {
-				// Negative Results.
-
-				embed
-					.setColor('Red')
-					.setDescription(
-						`*The luck is not with you everytime!*\n\nYou have lost **${-amount} ${
-							currency.name
-						}** ${currency.emoji}!`,
-					)
-					.setFooter({ text: 'You suck!' });
-			}
-
-			// Finally reply & edit the interaction.
-
-			await interaction.editReply({
-				embeds: [embed],
-				content: '​',
-			});
-		});
-
-		// Update the user in the user database.
-
-		user.balance += amount;
-
-		userDB.indexOf(user) != -1
-			? (userDB[userDB.indexOf(user)] = user)
-			: userDB.push(user);
-		await manager.putUserDB(userDB, {
-			type: LogTypes.EconomyCommandSearch,
-			initiator: interaction.user,
 		});
 
 		// The job is done!

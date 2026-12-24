@@ -78,9 +78,24 @@ module.exports = {
 			// @ts-ignore
 			const value = options.getString('module', true);
 
+			const ALLOWED_MODULES = new Set([
+				'math_equation',
+				'speed_clicker',
+				'speed_typer',
+				'unscramble_the_word',
+				'trivia_night',
+			]);
+			if (!ALLOWED_MODULES.has(value)) {
+				await interaction.reply({
+					content: 'Invalid module selected.',
+					ephemeral: true,
+				});
+				return;
+			}
+
 			// Get current configuration value for the choice.
 
-			const currentBool = config.modules[value];
+			const currentBool = Boolean(config.modules[value]);
 
 			// Toggle the boolean value.
 

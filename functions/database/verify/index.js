@@ -27,25 +27,12 @@ module.exports = async () => {
 	const shopDB = manager.getShopDB();
 	const userDB = manager.getUserDB();
 
-	// Create dummy new items for cross-verification.
+	// Cross-verify properties from fresh constructors so nested objects are never shared.
 
-	const dummyShopItem = new DatabaseShopItem('name', 10, 'description');
-	const dummyUserItem = new DatabaseUser('0123456789');
-
-	// Cross-verify properties from newly updated dummy objects.
-
-	shopDB.forEach((shopItem) => {
-		// Loop through all items & merge properties.
-
-		shopItem = { ...dummyShopItem, ...shopItem };
-
-		// Update the item in the shop database (local).
-
-		const actualItem = shopDB.find((f) => f.name == shopItem.name);
-		shopDB.indexOf(actualItem) != -1
-			? (shopDB[shopDB.indexOf(actualItem)] = shopItem)
-			: shopDB.push(shopItem);
-	});
+	for (let i = 0; i < shopDB.length; i++) {
+		const dummyShopItem = new DatabaseShopItem('name', 10, 'description');
+		shopDB[i] = { ...dummyShopItem, ...shopDB[i] };
+	}
 
 	// Write in the database.
 
@@ -54,18 +41,31 @@ module.exports = async () => {
 		comments: 'System Initialization Update.',
 	});
 
-	userDB.forEach((userItem) => {
-		// Loop through all items & merge properties.
-
-		userItem = { ...dummyUserItem, ...userItem };
-
-		// Update the item in the user database (local).
-
-		const actualItem = userDB.find((f) => f.user_id == userItem.user_id);
-		userDB.indexOf(actualItem) != -1
-			? (userDB[userDB.indexOf(actualItem)] = userItem)
-			: userDB.push(userItem);
-	});
+	for (let i = 0; i < userDB.length; i++) {
+		const userItem = userDB[i];
+		const dummyUserItem = new DatabaseUser(userItem.user_id || '0');
+		userDB[i] = {
+			...dummyUserItem,
+			...userItem,
+			time_data: {
+				...dummyUserItem.time_data,
+				...(userItem.time_data && typeof userItem.time_data === 'object'
+					? userItem.time_data
+					: {}),
+				daily: {
+					...dummyUserItem.time_data.daily,
+					...(userItem.time_data?.daily &&
+					typeof userItem.time_data.daily === 'object'
+						? userItem.time_data.daily
+						: {}),
+				},
+			},
+			items:
+				userItem.items && typeof userItem.items === 'object'
+					? { ...userItem.items }
+					: {},
+		};
+	}
 
 	// Write in the database.
 
